@@ -423,8 +423,9 @@ over a running app (closed, replaced, reopened), `/WIZARD`, `/S`. Not run: the u
 v0.5.1 release came with it); site repo `og-crafts/dispatch-site` (Pages, custom domain `dispatch.ogcrafts.cloud`,
 HTTPS enforced); Cloudflare CNAME `dispatch -> og-crafts.github.io` (DNS only). Bundle ID is now
 `cloud.ogcrafts.dispatch`; backups are written as `ogcrafts-dispatch` and the old `onelifestack-dispatch` name still
-imports (`LEGACY_FORMATS` in `src/core/backup.ts`). Contact: hello@ogcrafts.cloud. Commits here use the
-`og-crafterr` noreply address (`356532942+og-crafterr@users.noreply.github.com`), not the OneLifeStack one.
+imports (`LEGACY_FORMATS` in `src/core/backup.ts`). Contact: hello@ogcrafts.cloud. Commits here use
+**OG Crafts <ogcrafts20@gmail.com>** (owner, 2026-11-30), not the OneLifeStack one. Commits before that use the
+`og-crafterr` noreply address (`356532942+og-crafterr@users.noreply.github.com`); leave that history as it is.
 `gh` has three logins: use `gh auth switch` or `GH_TOKEN=$(gh auth token --user NAME)` for the right one.
 The old `onelifestack/dispatch-site` is left unpublished (custom domain removed); the archive repo stays under
 `onelifestack`. Dispatch was removed from developer.onelifestack.com. The next release is the first
@@ -437,7 +438,7 @@ made it public. To keep a personal e-mail out of the public history, the old rep
 `onelifestack/onelifestack-dispatch-archive` (private; keeps PRs #1–#18, the old issues #8–#15 with the Windows
 reports, and the draft releases up to v0.4.4) and this repo was pushed fresh with rewritten history. Issue and PR
 numbers restarted here; below, numbers marked *archive* refer to the old repo. Locally, remote `archive` is the old
-repo. Never commit with any address other than the noreply one (see the folder CLAUDE.md).
+repo. Never commit with an address other than OG Crafts <ogcrafts20@gmail.com>, and never with a personal one.
 
 **Releases.** Every release is a *draft*: the owner publishes. **Versioning restarted at v0.1.0 (owner,
 2026-11-16):** the earlier previews (v0.2.0–v0.5.1, built under OneLifeStack) had their changelog entries replaced
