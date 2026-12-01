@@ -28,7 +28,7 @@
     "@codemirror/view": "^6.43.15",
     "@fontsource-variable/manrope": "^5.3.0",
     "@lezer/highlight": "^1.2.5",
-    "@sentry/browser": "10.78.0",
+    "@sentry/browser": "11.20.0",
     "@tauri-apps/api": "2.12.5",
     "ajv": "^8.20.0",
     "chai": "^5.3.3",
