@@ -34,6 +34,29 @@ export const PORTS: Record<FlowNodeType, string[]> = {
   start: ['next'], request: ['ok', 'failed'], script: ['next'], if: ['true', 'false'], set: ['next'], delay: ['next'], forEach: ['each', 'done'], end: [],
 }
 
+/**
+ * Names to show for blocks in selects: unique names as they are, repeated ones numbered in canvas order, left to right
+ * then top to bottom ("End (1)", "End (2)"), so two blocks with one name can be told apart.
+ */
+export function blockNames(nodes: { id: string; label: string; x: number; y: number }[]): Map<string, string> {
+  const key = (l: string) => l.trim().toLowerCase()
+  const count = new Map<string, number>()
+  for (const n of nodes) count.set(key(n.label), (count.get(key(n.label)) ?? 0) + 1)
+  const seen = new Map<string, number>()
+  const out = new Map<string, string>()
+  for (const n of [...nodes].sort((a, b) => a.x - b.x || a.y - b.y)) {
+    const name = n.label.trim() || '(no name)'
+    if ((count.get(key(n.label)) ?? 0) < 2) { out.set(n.id, name); continue }
+    const i = (seen.get(key(n.label)) ?? 0) + 1; seen.set(key(n.label), i)
+    out.set(n.id, `${name} (${i})`)
+  }
+  return out
+}
+
+/** A saved request in a flow's Request select; a browser login says so, once. */
+export const requestOptionLabel = (r: { name: string; protocol: string }) =>
+  r.protocol === 'browser' && !/browser login/i.test(r.name) ? `${r.name} (browser login)` : r.name
+
 export const BLOCKS: { type: FlowNodeType; label: string; help: string }[] = [
   { type: 'request', label: 'Request', help: 'Send a saved request (HTTP, browser login…). Goes to “ok”, or “failed” on an error, a 4xx/5xx or a failing test.' },
   { type: 'if', label: 'If', help: 'A JavaScript condition, e.g. response.code === 200 or vars.role === "admin".' },
