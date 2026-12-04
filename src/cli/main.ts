@@ -17,6 +17,7 @@ import { runLoad, samplesCsv, verdict } from '../core/load'
 import { InlineEngine, scriptPipeline } from '../core/scriptPipeline'
 import { CookieTransport, FetchTransport } from '../core/transport'
 import { CookieJar } from '../core/cookies'
+import { compareToJUnit, compareToJson, differenceLine, pairStateText, runComparison } from '../core/compareRun'
 import { authPipeline } from '../core/auth'
 import { browserHook } from '../core/browserPipeline'
 import { nodeLauncher } from '../node/browserLauncher'
@@ -42,6 +43,7 @@ Usage:
   dispatch-run mock <file> [options]     serve a collection's saved examples (mock server)
   dispatch-run mcp <file|folder> [opts]  serve a collection to AI assistants over MCP (stdio)
   dispatch-run flow <file> [options]     run a flow from a Dispatch backup/export
+  dispatch-run compare <file|folder> [o] compare old and new responses (a saved comparison)
 
 Run options:
   -c, --collection <name>      collection to run (default: the only/first one)
@@ -77,10 +79,15 @@ Flow options (also -e, -g, --env-var, -k, --timeout, --json from above):
       --flow <name>            flow to run (default: the only/first one); with a workspace folder,
                                dispatch-run <folder> --flow <name> works too
 
+Compare options (also -g, --env-var, -k, --timeout, --json, --junit from above):
+      --comparison <name>      comparison to run (default: the only/first one)
+      --allow-writes           also run POST, PUT, PATCH and DELETE pairs (they change data on both sides)
+
 Secrets in CI (workspace and collection folders keep secret values out of the files):
   DISPATCH_SECRET_<KEY>        fills the secret variable <key> (environments and collection variables). The name is
                                the key in capitals with anything but letters and digits as "_": apiKey → APIKEY,
                                api-key → API_KEY. Wins over the secrets file.
+  DISPATCH_SECRET_<ENV>__<KEY> fills <key> only in environment <ENV> (wins over DISPATCH_SECRET_<KEY>)
   DISPATCH_VAULT_PASSPHRASE    opens the folder's encrypted secrets file (secrets.dispatch-vault, from
                                "Sync secrets" in the desktop app)
 
@@ -102,7 +109,7 @@ function parseArgs(argv: string[]) {
   const opts: Record<string, string[]> = {}
   const pos: string[] = []
   const alias: Record<string, string> = { c: 'collection', f: 'folder', e: 'environment', env: 'environment', g: 'globals', d: 'data', n: 'iterations', k: 'insecure', r: 'reporters', u: 'vus', h: 'help' }
-  const flags = new Set(['bail', 'insecure', 'no-scripts', 'help', 'version', 'i-have-permission'])
+  const flags = new Set(['bail', 'insecure', 'no-scripts', 'help', 'version', 'i-have-permission', 'allow-writes'])
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (!a.startsWith('-') || a === '-') { pos.push(a); continue }
@@ -151,6 +158,13 @@ export function secretFromEnv(key: string, env: NodeJS.ProcessEnv = process.env)
   return env[`DISPATCH_SECRET_${key}`] ?? env[`DISPATCH_SECRET_${key.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`]
 }
 
+/** CI secrets for one environment: DISPATCH_SECRET_<ENV>__<KEY>, both names in capitals with "_" for anything else.
+ * Lets the two sides of a comparison have different tokens; wins over DISPATCH_SECRET_<KEY>. */
+export function secretForEnv(envName: string, key: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const cap = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '_')
+  return env[`DISPATCH_SECRET_${cap(envName)}__${cap(key)}`]
+}
+
 /**
  * Fills the blank secret values of a workspace or collection folder: first from its encrypted secrets file (with
  * DISPATCH_VAULT_PASSPHRASE), then from DISPATCH_SECRET_<KEY> variables, which win.
@@ -172,7 +186,7 @@ async function fillSecrets(root: string, ws: ImportResult) {
     }
   }
   const fill = <T extends { variables: KV[] }>(x: T): T => ({ ...x, variables: x.variables.map((v) => { const s = v.secret ? secretFromEnv(v.key) : undefined; return s === undefined ? v : { ...v, value: s } }) })
-  ws.environments = ws.environments.map(fill)
+  ws.environments = ws.environments.map(fill).map((e) => ({ ...e, variables: e.variables.map((v) => { const s = v.secret ? secretForEnv(e.name, v.key) : undefined; return s === undefined ? v : { ...v, value: s } }) }))
   ws.collections = ws.collections.map(fill)
 }
 
@@ -181,8 +195,8 @@ async function loadWorkspace(file: string): Promise<ImportResult> {
     if (statSync(file, { throwIfNoEntry: false })?.isDirectory() && existsSync(join(file, WORKSPACE_FILE))) {
       // A workspace kept as files by the desktop app: its collections, environments and flows.
       const { parse } = await import('yaml')
-      const r = filesToWorkspace(folderFiles(file, /(\.req\.yaml|_folder\.yaml|dispatch\.collection\.yaml|\.env\.yaml|\.flow\.yaml|dispatch\.workspace\.yaml)$/), parse, { collections: [], folders: [], requests: [], environments: [] })
-      const ws: ImportResult = { source: 'dispatch', collections: r.collections, folders: r.folders, requests: r.requests, environments: r.environments, flows: r.flows, globals: [], warnings: r.warnings }
+      const r = filesToWorkspace(folderFiles(file, /(\.req\.yaml|_folder\.yaml|dispatch\.collection\.yaml|\.env\.yaml|\.flow\.yaml|\.compare\.yaml|dispatch\.workspace\.yaml)$/), parse, { collections: [], folders: [], requests: [], environments: [] })
+      const ws: ImportResult = { source: 'dispatch', collections: r.collections, folders: r.folders, requests: r.requests, environments: r.environments, flows: r.flows, comparisons: r.comparisons, globals: [], warnings: r.warnings }
       await fillSecrets(file, ws)
       return ws
     }
@@ -237,9 +251,10 @@ async function main(argv: string[]): Promise<number> {
   const isLoad = pos[0] === 'load'
   const isMock = pos[0] === 'mock'
   const isMcp = pos[0] === 'mcp'
+  const isCompare = pos[0] === 'compare'
   // `dispatch-run flow <file>`, or `dispatch-run <workspace-folder> --flow <name>`.
-  const isFlow = pos[0] === 'flow' || (!isLoad && !isMock && !isMcp && !!one(opts, 'flow'))
-  const file = isLoad || isMock || isMcp || pos[0] === 'flow' ? pos[1] : pos[0]
+  const isFlow = pos[0] === 'flow' || (!isLoad && !isMock && !isMcp && !isCompare && !!one(opts, 'flow'))
+  const file = isLoad || isMock || isMcp || isCompare || pos[0] === 'flow' ? pos[1] : pos[0]
   if (!file) throw new Usage('Give a collection file.')
   const ws = await loadWorkspace(file)
   for (const w of ws.warnings) console.error(yellow(`note: ${w}`)) // stderr: safe in MCP mode too
@@ -281,7 +296,10 @@ async function main(argv: string[]): Promise<number> {
 
   if (opts.insecure) process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'
   const settings: Settings = { ...defaultSettings, timeoutMs: int(one(opts, 'timeout'), 'timeout', 30_000), insecureTls: !!opts.insecure }
-  const transport = new CookieTransport(new FetchTransport(), new CookieJar())
+  // A comparison keeps each side's cookies in a jar of its own; everything else shares one.
+  const jars = new Map<string, CookieJar>()
+  const keyed = (k?: string) => { let j = jars.get(k ?? ''); if (!j) jars.set(k ?? '', (j = new CookieJar())); return j }
+  const transport = new CookieTransport(new FetchTransport(), isCompare ? keyed : new CookieJar())
   const scripts = opts['no-scripts'] ? {} : scriptPipeline({ engine: new InlineEngine(compileInVm), transport, sendOptions: () => ({ timeoutMs: settings.timeoutMs, followRedirects: true, insecureTls: settings.insecureTls }) })
   const pipeline = { ...authPipeline(scripts, transport), browser: browserHook(nodeLauncher, () => transport.jar()) }
   if (isMcp) {
@@ -291,6 +309,36 @@ async function main(argv: string[]): Promise<number> {
       environment, globals, settings, transport, pipeline, version: VERSION, engine: new InlineEngine(compileInVm),
       allowMethods: (one(opts, 'allow-methods') ?? '').split(',').map((m) => m.trim().toUpperCase()).filter(Boolean) })
     return 0
+  }
+
+  if (isCompare) {
+    const list = ws.comparisons ?? []
+    const name = one(opts, 'comparison')
+    const cmp = name ? list.find((x) => x.name === name) : list[0]
+    if (!cmp) throw new Usage(name ? `No comparison named "${name}"${list.length ? `. Found: ${list.map((x) => x.name).join(', ')}` : ''}.` : 'The file has no comparisons (use a workspace folder, or export a workspace or backup from Dispatch).')
+    // --env-var reaches both sides.
+    const environments = overrides.length ? ws.environments.map((e) => ({ ...e, variables: [...e.variables.filter((v) => !overrides.some((o) => o.key === v.key)), ...overrides] })) : ws.environments
+    const envName = (id: string | null) => (id ? ws.environments.find((e) => e.id === id)?.name ?? '(deleted environment)' : 'no environment')
+    const allowWrites = !!opts['allow-writes']
+    console.log(bold(`Comparison: ${cmp.name}`), dim(`old: ${envName(cmp.oldEnvId)}, new: ${envName(cmp.newEnvId)}`))
+    if (allowWrites) console.log(yellow(`POST, PUT, PATCH and DELETE will create, change or delete data on ${envName(cmp.oldEnvId)}${cmp.oldEnvId === cmp.newEnvId ? '' : ` and on ${envName(cmp.newEnvId)}`}.`))
+    const r = await runComparison({ comparison: cmp, collections: ws.collections, folders: ws.folders, requests: ws.requests, environments, globals, settings, allowWrites }, transport, pipeline, {
+      onPair: (p) => {
+        const mark = p.state === 'matches' || p.state === 'expected' || p.state === 'setup-ok' ? green('✓') : p.state === 'skipped' ? dim('·') : red('✗')
+        console.log(`${mark} ${p.setup ? 'Setup: ' : ''}${p.name} ${dim(p.path)}  ${p.state === 'new' || p.state === 'error' || p.state === 'setup-failed' ? red(pairStateText(p)) : pairStateText(p)}`)
+        for (const s of ['old', 'new'] as const) if (p[s].error) console.log(red(`    ${s}: ${p[s].error}`))
+        for (const d of p.differences.filter((x) => x.state === 'new')) console.log(`  ${differenceLine(d)}`)
+        if (p.truncated) console.log(dim(`  and ${p.truncated} more`))
+      },
+    })
+    if (r.error) console.log(red(r.error))
+    for (const s of ['old', 'new'] as const) if (r.setupFailed[s]) console.log(red(`Setup failed on the ${s} side, so its pairs were not sent.`))
+    if (one(opts, 'json')) writeFileSync(one(opts, 'json')!, compareToJson(r, cmp.name))
+    if (one(opts, 'junit')) writeFileSync(one(opts, 'junit')!, compareToJUnit(r, cmp.name))
+    const count = (s: string) => r.pairs.filter((p) => p.state === s).length
+    const bad = !!r.error || r.pairs.some((p) => p.state === 'new' || p.state === 'error' || p.state === 'setup-failed')
+    console.log(`\n${bad ? red(bold('Different')) : green(bold('Same or expected'))}  ${r.pairs.filter((p) => !p.setup).length} pairs: ${count('matches')} match, ${count('expected')} expected only, ${count('new')} with new differences, ${count('skipped')} skipped, ${count('error')} errors, ${formatMs(r.durationMs)}`)
+    return bad ? 1 : 0
   }
 
   if (isFlow) {

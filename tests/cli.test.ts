@@ -19,8 +19,8 @@ beforeAll(async () => {
   await build({ entryPoints: ['src/cli/main.ts'], bundle: true, platform: 'node', format: 'esm', target: 'node20', outfile: cli, logLevel: 'silent',
     banner: { js: "import { createRequire as __createRequire } from 'node:module';\nconst require = __createRequire(import.meta.url);" } })
   server = createServer((req, res) => {
-    res.writeHead(req.url === '/fail' ? 500 : 200, { 'content-type': 'application/json' })
-    res.end(JSON.stringify({ path: req.url, who: req.headers['x-who'] ?? null }))
+    res.writeHead(req.url === '/fail' ? 500 : 200, { 'content-type': 'application/json', ...(req.url === '/old/login' ? { 'set-cookie': 'sid=1; Path=/' } : {}) })
+    res.end(JSON.stringify({ path: req.url, who: req.headers['x-who'] ?? null, cookie: req.headers.cookie ?? null }))
   })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => { port = (server.address() as { port: number }).port; r() }))
   const col = {
@@ -166,3 +166,84 @@ describe('dispatch-run', () => {
     expect((await exec(['load', join(dir, 'col.json')])).out).toContain('--i-have-permission')
   })
 })
+
+describe('dispatch-run compare', () => {
+  let d = ''
+  beforeAll(async () => {
+    const { mkdirSync } = await import('node:fs')
+    const { stringify } = await import('yaml')
+    const { workspaceToFiles } = await import('../src/core/workspaceFiles')
+    const { newComparison, pairKeyOf } = await import('../src/core/compare')
+    const { newCollection, newEnvironment, newRequest, kv } = await import('../src/core/types')
+    const shop = newCollection('Shop')
+    const user = { ...newRequest({ name: 'User', url: '{{base}}/user', collectionId: shop.id, sort: 1 }), headers: [kv('X-Who', '{{token}}')] }
+    const make = newRequest({ name: 'Make', method: 'POST', url: '{{base}}/make', collectionId: shop.id, sort: 2 })
+    const auth = newCollection('Auth')
+    const login = newRequest({ name: 'Login', url: '{{base}}/login', collectionId: auth.id, sort: 1 })
+    const me = newRequest({ name: 'Me', url: '{{base}}/me', collectionId: auth.id, sort: 2 })
+    const legacy = { ...newEnvironment('Legacy'), variables: [kv('base', `http://127.0.0.1:${port}/old`), kv('token', '', true, { secret: true })] }
+    const v2 = { ...newEnvironment('V2'), variables: [kv('base', `http://127.0.0.1:${port}/new`), kv('token', '', true, { secret: true })] }
+    const envs = { oldEnvId: legacy.id, newEnvId: v2.id }
+    const expected = newComparison('Expected', { ...envs, scope: { collectionId: shop.id, folderId: null } })
+    expected.rules.push({ id: 'a1', pairKey: pairKeyOf(user.id), kind: 'accept', accept: { change: 'changed', path: 'path', from: '/old/user', to: '/new/user' } })
+    const strict = newComparison('Strict', { ...envs, scope: { collectionId: shop.id, folderId: null } })
+    const cookies = newComparison('Cookies', { ...envs, scope: { collectionId: auth.id, folderId: null }, setup: [login.id] })
+    d = join(dir, 'compare-ws')
+    for (const f of workspaceToFiles({ space: { id: 'ws2', name: 'Compare' }, collections: [shop, auth], folders: [], requests: [user, make, login, me], environments: [legacy, v2], flows: [], comparisons: [expected, strict, cookies] }, (v) => stringify(v, { lineWidth: 0 }))) {
+      mkdirSync(join(d, f.path, '..'), { recursive: true }); writeFileSync(join(d, f.path), f.text)
+    }
+  })
+
+  it('exit 0 when only expected differences', async () => {
+    const r = await exec(['compare', d, '--comparison', 'Expected'])
+    expect(r.out).toMatch(/User .*expected only/)
+    expect(r.code).toBe(0)
+  })
+  it('exit 1 and lists new differences (path, old, new)', async () => {
+    const r = await exec(['compare', d, '--comparison', 'Strict', '--json', join(dir, 'cmp.json')])
+    expect(r.out).toMatch(/User .*1 new/)
+    expect(r.out).toContain('  path: "/old/user" → "/new/user"')
+    expect(r.code).toBe(1)
+    const j = JSON.parse(readFileSync(join(dir, 'cmp.json'), 'utf8'))
+    expect(j).toMatchObject({ name: 'Strict', pairs: [{ name: 'User', state: 'new', differences: [{ path: 'path', kind: 'changed', old: '/old/user', new: '/new/user' }] }, { name: 'Make', state: 'skipped' }] })
+    expect(JSON.stringify(j)).not.toContain('"body"') // no payloads in the report
+  })
+  it('writes are skipped without --allow-writes', async () => {
+    let r = await exec(['compare', d, '--comparison', 'Expected'])
+    expect(r.out).toMatch(/Make .*skipped \(writes off\)/)
+    r = await exec(['compare', d, '--comparison', 'Expected', '--allow-writes'])
+    expect(r.out).toContain('  path: "/old/make" → "/new/make"')
+    expect(r.code).toBe(1)
+  })
+  it('per-environment secret', async () => {
+    let r = await exec(['compare', d, '--comparison', 'Expected'], { DISPATCH_SECRET_LEGACY__TOKEN: 'o', DISPATCH_SECRET_V2__TOKEN: 'n' })
+    expect(r.out).toContain('  who: "o" → "n"')
+    expect(r.code).toBe(1)
+    // The per-environment form wins over the plain one, which still fills the other side.
+    r = await exec(['compare', d, '--comparison', 'Expected'], { DISPATCH_SECRET_LEGACY__TOKEN: 'o', DISPATCH_SECRET_TOKEN: 'x' })
+    expect(r.out).toContain('  who: "o" → "x"')
+  })
+  it('JUnit has one testcase per pair, new differences as failures', async () => {
+    await exec(['compare', d, '--comparison', 'Strict', '--junit', join(dir, 'cmp.xml')])
+    const x = readFileSync(join(dir, 'cmp.xml'), 'utf8')
+    expect(x.match(/<testcase /g)).toHaveLength(2)
+    expect(x).toMatch(/<testsuites name="Strict" tests="2" failures="1"/)
+    expect(x).toMatch(/<testcase name="User"[^>]*><failure message="1 new difference">path: &quot;\/old\/user&quot; → &quot;\/new\/user&quot;<\/failure>/)
+    expect(x).toMatch(/<testcase name="Make"[^>]*><skipped message="writes off"\/>/)
+  })
+  it('exit 2 for an unknown comparison name', async () => {
+    const r = await exec(['compare', d, '--comparison', 'Nope'])
+    expect(r.code).toBe(2)
+    expect(r.out).toContain('Found: Cookies, Expected, Strict')
+  })
+  it("the two sides don't share cookies", async () => {
+    const r = await exec(['compare', d, '--comparison', 'Cookies'])
+    expect(r.out).toMatch(/Login .*old 200 · new 200/)
+    expect(r.out).toContain('  cookie: "sid=1" → null')
+  })
+  it('lists the compare command in --help', async () => {
+    const r = await exec(['--help'])
+    expect(r.out).toContain('  dispatch-run compare <file|folder> [o] compare old and new responses (a saved comparison)')
+    expect(r.out).toContain('  DISPATCH_SECRET_<ENV>__<KEY> fills <key> only in environment <ENV> (wins over DISPATCH_SECRET_<KEY>)')
+  })
+}, 60_000)

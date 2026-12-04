@@ -196,3 +196,67 @@ export async function runComparison(cfg: CompareRunConfig, transport: Transport,
     return { ...out, state: pairState(out) }
   }
 }
+
+// ---------- words and reports (the report screen and the CLI) ----------
+
+const SKIPPED: Record<NonNullable<SideResult['skipped']>, string> = { writes: 'writes off', missing: 'missing', 'setup-failed': 'setup failed', script: 'skipped by its script' }
+
+const sideStatus = (s: SideResult) => s.skipped ? SKIPPED[s.skipped] : s.error ? 'error' : s.tests.some((t) => !t.passed) ? 'test failed' : s.payload ? String(s.payload.status) : '—'
+
+/** What a pair's result says, in a few words: "matches", "2 new", "skipped (writes off)", "old 200 · new 401". */
+export function pairStateText(r: PairResult): string {
+  switch (r.state) {
+    case 'setup-ok': case 'setup-failed': return `old ${sideStatus(r.old)} · new ${sideStatus(r.new)}`
+    case 'matches': return 'matches'
+    case 'expected': return 'expected only'
+    case 'new': return `${r.differences.filter((d) => d.state === 'new').length} new`
+    case 'skipped': return `skipped (${SKIPPED[(r.old.skipped ?? r.new.skipped)!]})`
+    case 'error': return 'error'
+  }
+}
+
+const cut = (v: unknown) => { const s = v === undefined ? '(missing)' : JSON.stringify(v); return s.length > 80 ? `${s.slice(0, 79)}…` : s }
+
+/** One difference as a line: `path: old → new`, values cut to 80 characters. */
+export function differenceLine(d: Classified): string {
+  switch (d.kind) {
+    case 'renamed': return `${d.path} → ${d.to} (renamed)`
+    case 'body': return `${d.path}: the bodies differ`
+    case 'added': return `${d.path}: (missing) → ${cut(d.new)}`
+    case 'removed': return `${d.path}: ${cut(d.old)} → (missing)`
+    default: return `${d.path}: ${cut(d.old)} → ${cut(d.new)}`
+  }
+}
+
+/** Why a pair's sides failed, for reports. */
+const errorText = (r: PairResult) => [r.old.error && `old: ${r.old.error}`, r.new.error && `new: ${r.new.error}`].filter(Boolean).join('; ') || 'no response'
+
+/** A JSON report without payloads (they can be large and may hold secrets). */
+export function compareToJson(r: CompareRunResult, name: string): string {
+  const side = (s: SideResult) => ({ method: s.method, url: s.url, status: s.payload?.status ?? null, timeMs: s.timeMs, error: s.error, skipped: s.skipped, tests: s.tests })
+  return JSON.stringify({
+    name, durationMs: r.durationMs, stopped: r.stopped, error: r.error, setupFailed: r.setupFailed,
+    pairs: r.pairs.map((p) => ({ key: p.key, name: p.name, path: p.path, setup: p.setup, explicit: p.explicit, state: p.state, summary: pairStateText(p), old: side(p.old), new: side(p.new),
+      differences: p.differences.map(({ lines: _l, ...d }) => d), truncated: p.truncated, notes: p.notes })),
+  }, null, 2)
+}
+
+const xml = (s: string) => s.replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' })[c]!)
+
+/** JUnit: one test case per pair; new differences and failed setup are failures, errors are errors. */
+export function compareToJUnit(r: CompareRunResult, name: string): string {
+  const cases = r.pairs.map((p) => {
+    const time = (((p.old.timeMs ?? 0) + (p.new.timeMs ?? 0)) / 1000).toFixed(3)
+    const fresh = p.differences.filter((d) => d.state === 'new')
+    const inner = p.state === 'new' ? `<failure message="${fresh.length} new difference${fresh.length === 1 ? '' : 's'}">${xml(fresh.map(differenceLine).join('\n'))}</failure>`
+      : p.state === 'setup-failed' ? `<failure message="setup failed">${xml(pairStateText(p))}</failure>`
+        : p.state === 'error' ? `<error message="${xml(errorText(p))}"/>`
+          : p.state === 'skipped' ? `<skipped message="${xml(SKIPPED[(p.old.skipped ?? p.new.skipped)!])}"/>` : ''
+    return `    <testcase name="${xml(p.setup ? `Setup: ${p.name}` : p.name)}" classname="${xml(p.path || name)}" time="${time}">${inner}</testcase>`
+  })
+  const failures = r.pairs.filter((p) => p.state === 'new' || p.state === 'setup-failed').length
+  const errors = r.pairs.filter((p) => p.state === 'error').length + (r.error ? 1 : 0)
+  const skipped = r.pairs.filter((p) => p.state === 'skipped').length
+  const head = `tests="${r.pairs.length}" failures="${failures}" errors="${errors}" skipped="${skipped}" time="${(r.durationMs / 1000).toFixed(3)}"`
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="${xml(name)}" ${head}>\n  <testsuite name="${xml(name)}" ${head}>\n${cases.join('\n')}${r.error ? `\n    <testcase name="comparison" classname="${xml(name)}" time="0"><error message="${xml(r.error)}"/></testcase>` : ''}\n  </testsuite>\n</testsuites>\n`
+}
