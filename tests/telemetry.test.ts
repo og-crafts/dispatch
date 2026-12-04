@@ -71,3 +71,26 @@ describe('feedback', () => {
     expect(feedbackBody('problem', 'Crash', true, 'UA/1')).toMatch(/^Something doesn’t work\n\nCrash\n\n---\nDispatch \d+\.\d+\.\d+ \(dev\), web app\nUA\/1$/)
   })
 })
+
+describe('error reports', () => {
+  it('start Sentry with every kind of data collection off', async () => {
+    const init = vi.fn()
+    vi.doMock('@sentry/browser', () => ({
+      init, setTag: vi.fn(), close: vi.fn(async () => true),
+      globalHandlersIntegration: () => ({}), linkedErrorsIntegration: () => ({}), dedupeIntegration: () => ({}),
+    }))
+    const { t } = await load(true)
+    t.applyTelemetry({ shareUsage: false, shareErrors: true })
+    await vi.waitFor(() => expect(init).toHaveBeenCalledTimes(1))
+    const o = init.mock.calls[0][0]
+    expect(o.defaultIntegrations).toBe(false)
+    expect(o.enhanceFetchErrorMessages).toBe(false)
+    expect(o.dataCollection).toEqual({
+      userInfo: false, cookies: false, httpHeaders: false, httpBodies: [], urlQueryParams: false,
+      graphQL: { document: false, variables: false }, genAI: { inputs: false, outputs: false },
+      mcp: { inputs: false, outputs: false }, databaseQueryData: false, queues: false,
+      stackFrameVariables: false, frameContextLines: 0,
+    })
+    vi.doUnmock('@sentry/browser')
+  })
+})

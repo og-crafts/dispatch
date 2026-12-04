@@ -75,7 +75,15 @@ async function startErrors() {
     dsn: SENTRY_DSN,
     release: `dispatch@${version}`,
     environment: CHANNEL,
-    sendDefaultPii: false,
+    // Sentry 11 collects every kind of data unless told not to (it replaced sendDefaultPii): turn each one off.
+    dataCollection: {
+      userInfo: false, cookies: false, httpHeaders: false, httpBodies: [], urlQueryParams: false,
+      graphQL: { document: false, variables: false }, genAI: { inputs: false, outputs: false },
+      mcp: { inputs: false, outputs: false }, databaseQueryData: false, queues: false,
+      stackFrameVariables: false, frameContextLines: 0,
+    },
+    // Never add the host name to "Failed to fetch": that would be the API the person called.
+    enhanceFetchErrorMessages: false,
     // Only uncaught errors: no breadcrumbs (they would hold URLs), no tracing, no session replay.
     defaultIntegrations: false,
     integrations: [Sentry.globalHandlersIntegration(), Sentry.linkedErrorsIntegration(), Sentry.dedupeIntegration()],
