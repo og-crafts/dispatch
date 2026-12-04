@@ -9,7 +9,7 @@ function world() {
   const a = newRequest({ name: 'A', collectionId: col.id, sort: 1 })
   const b = newRequest({ name: 'B', collectionId: col.id, folderId: f.id, sort: 1 })
   const c = newRequest({ name: 'C', collectionId: col.id, sort: 3 })
-  const ws = newRequest({ name: 'Socket', protocol: 'websocket', collectionId: col.id, sort: 4 })
+  const ws = newRequest({ name: 'Socket', protocol: 'ws', collectionId: col.id, sort: 4 })
   const b2 = newRequest({ name: 'B2', collectionId: null })
   const out = newRequest({ name: 'Out', collectionId: null })
   return { col, f, a, b, c, ws, b2, out, w: { collections: [col], folders: [f], requests: [a, b, c, ws, b2, out] } }
