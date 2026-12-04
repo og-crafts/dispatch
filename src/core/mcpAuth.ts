@@ -44,6 +44,8 @@ export interface McpSignIn {
   /** 0 = unknown. */
   expiresAt: number
   signedInAt: number
+  /** When the current access token was issued (sign-in or refresh); older sign-ins don't have it. */
+  issuedAt?: number
 }
 
 /** A server URL in the form sign-ins are keyed by (no fragment, no trailing slash on the path). */
@@ -158,18 +160,25 @@ export async function signIn(o: SignInOptions): Promise<McpSignIn | null> {
   if (!landed) return null
   const tok = await finishAuthCode(a, start, landed, o.transport, o.opts, { resource: d.resource })
   return { envId: o.envId, serverUrl: canonical(o.serverUrl), resource: d.resource, issuer: d.server.issuer, ...base, registered: client.registered,
-    accessToken: tok.accessToken, refreshToken: tok.refreshToken, expiresAt: tok.expiresAt, signedInAt: Date.now() }
+    accessToken: tok.accessToken, refreshToken: tok.refreshToken, expiresAt: tok.expiresAt, signedInAt: Date.now(), issuedAt: Date.now() }
 }
 
-/** True when the token has run out or will within a minute. */
-export const expiring = (s: McpSignIn, now = Date.now()) => !!s.expiresAt && s.expiresAt < now + 60_000
+/**
+ * True when the token has run out or soon will: within a minute, or within the last quarter of its life when it lives
+ * shorter (a 60-second token was otherwise refreshed before every request). Sign-ins saved before `issuedAt` use 10 s.
+ */
+export const expiring = (s: McpSignIn, now = Date.now()) => {
+  if (!s.expiresAt) return false
+  const margin = s.issuedAt ? Math.min(60_000, Math.max(0, s.expiresAt - s.issuedAt) / 4) : 10_000
+  return s.expiresAt < now + margin
+}
 
 /** A fresh token from the refresh token; null when there's none or the server said no (sign in again). */
 export async function refreshSignIn(s: McpSignIn, t: Transport, o: SendOptions): Promise<McpSignIn | null> {
   if (!s.refreshToken) return null
   try {
     const tok = await refreshToken(authFor(s), t, o, { resource: s.resource })
-    return { ...s, accessToken: tok.accessToken, refreshToken: tok.refreshToken || s.refreshToken, expiresAt: tok.expiresAt }
+    return { ...s, accessToken: tok.accessToken, refreshToken: tok.refreshToken || s.refreshToken, expiresAt: tok.expiresAt, issuedAt: Date.now() }
   } catch { return null }
 }
 
