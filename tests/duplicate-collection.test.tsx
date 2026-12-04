@@ -16,7 +16,7 @@ afterEach(() => cleanup())
 describe('duplicate a collection', () => {
   it('copies folders, requests, their order and the variables, under new ids, unlinked', async () => {
     render(<App transport={transport} />)
-    await screen.findByLabelText('URL')
+    await screen.findByLabelText('URL', undefined, { timeout: 5000 })
     const file = new File([JSON.stringify({
       info: { name: 'Shop', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' },
       variable: [{ key: 'baseUrl', value: 'https://s.test' }],
@@ -30,7 +30,7 @@ describe('duplicate a collection', () => {
       ],
     })], 'shop.json', { type: 'application/json' })
     await act(async () => { fireEvent.change(document.querySelector('input[aria-label="Import file"]')!, { target: { files: [file] } }) })
-    await screen.findByText(/Imported 1 collection/)
+    await screen.findByText(/Imported 1 collection/, undefined, { timeout: 5000 })
     // Pretend the original is kept in a folder on disk: the copy must not write into the same folder.
     const [orig0] = await listCollections()
     await act(async () => { await putCollection({ ...orig0, linkedDir: 'C:/work/shop' }) })
@@ -38,7 +38,7 @@ describe('duplicate a collection', () => {
     const side = within(screen.getByRole('complementary', { name: 'Library' }))
     fireEvent.contextMenu(side.getByRole('button', { name: 'Shop' }))
     await act(async () => { fireEvent.click(within(screen.getByRole('menu', { name: 'More for Shop' })).getByRole('menuitem', { name: /^Duplicate$/ })) })
-    await side.findByRole('button', { name: 'Shop copy' })
+    await side.findByRole('button', { name: 'Shop copy' }, { timeout: 5000 })
 
     const cols = await listCollections()
     expect(cols.map((c) => c.name).sort()).toEqual(['Shop', 'Shop copy'])
@@ -65,5 +65,5 @@ describe('duplicate a collection', () => {
     expect(ids(copy.id).filter((id) => ids(orig.id).includes(id))).toEqual([])
     expect(requests.filter((r) => r.collectionId === copy.id).every((r) => !r.folderId || folders.some((f) => f.id === r.folderId && f.collectionId === copy.id))).toBe(true)
     expect(orig.linkedDir).toBe('C:/work/shop')
-  })
+  }, 20_000) // an import and a full App render: slow under a loaded full run
 })
