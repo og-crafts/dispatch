@@ -1118,26 +1118,26 @@ body.resizingRows { cursor: row-resize; user-select: none; -webkit-user-select: 
 .compareSide { display: flex; flex-direction: column; gap: 4px; min-width: 220px; flex: 1; }
 .compareSide textarea { min-height: 96px; font-family: var(--mono); font-size: 12px; }
 .compareStatus { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.compareSummary { color: var(--muted); font-size: 13px; }
+.compareSummary { color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .compareNotice { color: var(--warn); background: var(--warn-soft); border-radius: 8px; padding: 8px 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .comparePair { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
 .compareCol { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .compareList { width: 100%; border-collapse: collapse; }
 .compareList:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .compareList th { text-align: left; font-weight: 500; color: var(--muted); padding: 4px 8px; border-bottom: 1px solid var(--outline); }
-.compareList td { padding: 4px 8px; border-bottom: 1px solid var(--outline); vertical-align: top; overflow-wrap: anywhere; }
+.compareList td { padding: 4px 8px; border-bottom: 1px solid var(--outline); vertical-align: middle; overflow-wrap: anywhere; }
 .compareList tr.new td:first-child { box-shadow: inset 3px 0 var(--danger); }
 .compareList tr.expected { color: var(--muted); }
 .compareList tr.expected td:first-child { box-shadow: inset 3px 0 var(--good); }
 .compareList tr.ignored { color: var(--faint); }
 .compareList tr.sel td { background: var(--primary-soft); }
 .compareActions { display: flex; gap: 4px; justify-content: flex-end; white-space: nowrap; }
-.compareTag { font-size: 11px; color: var(--muted); border: 1px solid var(--outline); border-radius: 999px; padding: 0 6px; }
+.compareTag { align-self: flex-start; font-size: 11px; color: var(--muted); border: 1px solid var(--outline); border-radius: 999px; padding: 0 6px; }
 .pill.new { background: var(--danger-soft); color: var(--danger); }
 .pill.expected { background: var(--good-soft); color: var(--good); }
 .pill.ignored { background: var(--sunken); color: var(--faint); }
 .comparePanes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; min-height: 200px; }
-.comparePane { margin: 0; padding: 8px 0; max-height: 480px; overflow: auto; border: 1px solid var(--outline); border-radius: 8px; background: var(--field); }
+.comparePane { position: relative; margin: 0; padding: 8px 0; max-height: 480px; overflow: auto; border: 1px solid var(--outline); border-radius: 8px; background: var(--field); }
 .comparePane .paneLine { display: block; padding: 0 8px; white-space: pre; }
 .comparePane .paneLine.del { background: var(--danger-soft); }
 .comparePane .paneLine.add { background: var(--good-soft); }

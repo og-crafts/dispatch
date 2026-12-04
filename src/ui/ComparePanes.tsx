@@ -60,8 +60,9 @@ function Pane({ label, body, marked, selected, tone }: { label: string; body: st
   const box = useRef<HTMLPreElement>(null)
   useEffect(() => {
     if (first < 0) return
-    const el = box.current?.querySelector<HTMLElement>('[aria-current="true"]')
-    if (el?.scrollIntoView) el.scrollIntoView({ block: 'center' })
+    // Scrolls the pane only: scrollIntoView would also scroll the page and hide the title and Back.
+    const pane = box.current, el = pane?.querySelector<HTMLElement>('[aria-current="true"]')
+    if (pane && el) pane.scrollTop = Math.max(0, el.offsetTop - pane.clientHeight / 2)
   }, [first, sel])
   return (
     <pre ref={box} className="mono small comparePane" aria-label={label}>
