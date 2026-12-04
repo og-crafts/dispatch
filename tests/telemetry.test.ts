@@ -71,3 +71,47 @@ describe('feedback', () => {
     expect(feedbackBody('problem', 'Crash', true, 'UA/1')).toMatch(/^Something doesn’t work\n\nCrash\n\n---\nDispatch \d+\.\d+\.\d+ \(dev\), web app\nUA\/1$/)
   })
 })
+
+describe('error reports', () => {
+  it('start Sentry with every kind of data collection off', async () => {
+    const init = vi.fn()
+    vi.doMock('@sentry/browser', () => ({
+      init, setTag: vi.fn(), close: vi.fn(async () => true),
+      globalHandlersIntegration: () => ({}), linkedErrorsIntegration: () => ({}), dedupeIntegration: () => ({}),
+    }))
+    try {
+      const { t } = await load(true)
+      t.applyTelemetry({ shareUsage: false, shareErrors: true })
+      await vi.waitFor(() => expect(init).toHaveBeenCalledTimes(1))
+      const o = init.mock.calls[0][0]
+      expect(o.defaultIntegrations).toBe(false)
+      expect(o.enhanceFetchErrorMessages).toBe(false)
+      expect(o.dataCollection).toEqual({
+        userInfo: false, cookies: false, httpHeaders: false, httpBodies: [], urlQueryParams: false,
+        graphQL: { document: false, variables: false }, genAI: { inputs: false, outputs: false },
+        mcp: { inputs: false, outputs: false }, databaseQueryData: false, queues: false,
+        stackFrameVariables: false, frameContextLines: 0,
+      })
+    } finally {
+      vi.doUnmock('@sentry/browser')
+    }
+  })
+
+  it('send a report that tells Sentry not to infer the IP address and carries no user or request', async () => {
+    const { t, fetch } = await load(true)
+    t.applyTelemetry({ shareUsage: false, shareErrors: true })
+    const Sentry = await import('@sentry/browser')
+    await vi.waitFor(() => expect(Sentry.getClient()).toBeTruthy())
+    Sentry.captureException(new Error('Failed https://api.acme.test/users?key=s3cret for ann@acme.test'))
+    await Sentry.flush(2000)
+    const sent = fetch.mock.calls.map((c) => c as unknown as [string, RequestInit]).filter(([url]) => String(url).includes('sentry.io'))
+    expect(sent).toHaveLength(1)
+    const [, , event] = String(sent[0][1].body).split(String.fromCharCode(10)).map((l) => JSON.parse(l))
+    expect(event.sdk.settings.infer_ip).toBe('never')
+    expect(event.user).toBeUndefined()
+    expect(event.request).toBeUndefined()
+    expect(JSON.stringify(event)).not.toMatch(/s3cret|acme\.test|ann@/)
+    expect(event.exception.values[0].value).toBe('Failed <url> for <email>')
+    await Sentry.close()
+  })
+})
