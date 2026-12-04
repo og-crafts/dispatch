@@ -4,9 +4,9 @@ import type { Auth, BodyKind, Method, RequestDef } from '../core/types'
 import { METHODS } from '../core/types'
 import { paramsFromUrl, urlWithParams } from '../core/url'
 import { fromCurl, looksLikeCurl, nameAfterPaste } from '../core/curl'
-import { effectiveAuth, jsonProblem, pathVarsFromUrl } from '../core/prepare'
+import { jsonProblem, pathVarsFromUrl } from '../core/prepare'
 import { FilePick, KVTable } from './KVTable'
-import { AuthEditor, authLabel } from './AuthEditor'
+import { AuthEditor, authLabel, inheritedAuthHint } from './AuthEditor'
 import { CodeArea } from './CodeArea'
 import { VarsHelp } from './VarsHelp'
 import { CodePanel } from './CodePanel'
@@ -88,12 +88,7 @@ export function RequestPane({ ws, onSave, notify, authActions, scriptHelp, rende
   ]
   const problem = draft.body.kind === 'json' ? jsonProblem(draft.body.text) : draft.body.kind === 'graphql' ? jsonProblem(draft.body.graphqlVariables) : null
 
-  // Where inherited auth comes from, nearest first.
-  const inherited = effectiveAuth({ ...draft, auth: { ...draft.auth, kind: 'inherit' } }, ws.collection, ws.chain)
-  const source = ws.chain.find((f) => f.auth.kind !== 'inherit')?.name ?? ws.collection?.name
-  const inheritedHint = inherited
-    ? `Uses ${source}’s auth (${authLabel(inherited.kind).toLowerCase()}).`
-    : ws.collection ? 'Nothing to inherit: the folders and collection have no auth.' : 'This request isn’t in a collection, so nothing is inherited.'
+  const inheritedHint = inheritedAuthHint(draft, ws.collection, ws.chain)
 
   return (
     <section className="request" aria-label="Request">
