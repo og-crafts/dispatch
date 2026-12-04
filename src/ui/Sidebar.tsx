@@ -311,6 +311,7 @@ export function Sidebar({ ws, dialogs, onExportCollection, onExportPostman, onSh
                     ['View docs', () => ws.setView({ kind: 'docs', collectionId: c.id })],
                     ['Mock server…', () => ws.setView({ kind: 'mock', collectionId: c.id })],
                     ['Rename', () => setRenaming({ kind: 'collection', id: c.id })],
+                    ['Duplicate', async () => { const d = await ws.duplicateCollection(c); ws.setView({ kind: 'collection', id: d.id }) }],
                     ['Export collection', () => onExportCollection(c)],
                     ...(onShare ? [['Share as HTML…', () => onShare({ kind: 'collection', collectionId: c.id })] as [string, () => void]] : []),
                     ...ws.spaces.filter((x) => x.id !== ws.activeSpaceId).map((x) => [`Move to “${x.name}”`, () => void ws.moveToSpace('collection', c.id, x.id)] as [string, () => void]),
