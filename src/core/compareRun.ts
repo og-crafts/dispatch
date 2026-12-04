@@ -66,6 +66,9 @@ export interface CompareRunResult {
   startEnvironments: Record<SideName, KV[] | null>
   durationMs: number
   stopped: 'done' | 'cancelled'
+  /** Every secret value either side held during the run (secret or secret-named variables, including ones a login
+   * set), for hiding them in reports. */
+  secrets: string[]
 }
 
 const failedTests = (s: SideResult) => s.tests.some((t) => !t.passed)
@@ -118,10 +121,10 @@ const blank = (skipped: SideResult['skipped'] = null, error: string | null = nul
 
 const fromResponse = (r: { status: number; headers: [string, string][]; body: string }): Payload => ({ status: r.status, headers: r.headers, body: r.body })
 
-export async function runComparison(cfg: CompareRunConfig, transport: Transport, pipeline: Pipeline, hooks: { onPair?: (r: PairResult, done: number, total: number) => void; signal?: AbortSignal } = {}): Promise<CompareRunResult> {
+export async function runComparison(cfg: CompareRunConfig, transport: Transport, pipeline: Pipeline, hooks: { onPair?: (r: PairResult, done: number, total: number, secrets: string[]) => void; signal?: AbortSignal } = {}): Promise<CompareRunResult> {
   const started = Date.now()
   const c = cfg.comparison
-  const result: CompareRunResult = { pairs: [], error: null, setupFailed: { old: false, new: false }, finalEnvironments: { old: null, new: null }, startEnvironments: { old: null, new: null }, durationMs: 0, stopped: 'done' }
+  const result: CompareRunResult = { pairs: [], error: null, setupFailed: { old: false, new: false }, finalEnvironments: { old: null, new: null }, startEnvironments: { old: null, new: null }, durationMs: 0, stopped: 'done', secrets: [] }
   const run = uid()
   const jarFor = cfg.jarFor ?? ((side: SideName) => `compare:${run}:${side}`)
   const envOf = (id: string | null) => (id ? cfg.environments.find((e) => e.id === id) : null)
@@ -133,6 +136,16 @@ export async function runComparison(cfg: CompareRunConfig, transport: Transport,
     new: { environment: structuredClone(envOf(c.newEnvId) ?? null), collections: new Map(cfg.collections.map((x) => [x.id, structuredClone(x)])), globals: structuredClone(cfg.globals), locals: new Map() },
   }
   const byId = new Map(cfg.requests.map((r) => [r.id, r]))
+  const secret = (v: KV) => !!v.value && (!!v.secret || isSecretName(v.key))
+  const held = new Set<string>()
+  /** Collects the secret values both sides hold now (a login may have just set one). */
+  const secretsNow = () => {
+    for (const s of [state.old, state.new]) {
+      for (const v of [...(s.environment?.variables ?? []), ...[...s.collections.values()].flatMap((x) => x.variables), ...s.globals]) if (secret(v)) held.add(v.value)
+      for (const [k, v] of s.locals) if (v && isSecretName(k)) held.add(v)
+    }
+    return [...held]
+  }
 
   let plan = planPairs(c, cfg)
   if (cfg.only) { const only = new Set(cfg.only); plan = plan.filter((p) => p.setup || only.has(p.key)) }
@@ -186,12 +199,13 @@ export async function runComparison(cfg: CompareRunConfig, transport: Transport,
     if (hooks.signal?.aborted) { result.stopped = 'cancelled'; break }
     const r = await runPair(p)
     result.pairs.push(r)
-    hooks.onPair?.(r, result.pairs.length, plan.length)
+    hooks.onPair?.(r, result.pairs.length, plan.length, secretsNow())
   }
   if (hooks.signal?.aborted && result.pairs.length < plan.length) result.stopped = 'cancelled'
   if (!(c.oldEnvId && c.oldEnvId === c.newEnvId)) result.finalEnvironments = { old: state.old.environment?.variables ?? null, new: state.new.environment?.variables ?? null }
   result.startEnvironments = { old: envOf(c.oldEnvId)?.variables ?? null, new: envOf(c.newEnvId)?.variables ?? null }
   result.durationMs = Date.now() - started
+  result.secrets = secretsNow()
   return result
 
   async function runPair(p: PlannedPair): Promise<PairResult> {

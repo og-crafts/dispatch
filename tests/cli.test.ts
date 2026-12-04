@@ -20,6 +20,7 @@ beforeAll(async () => {
     banner: { js: "import { createRequire as __createRequire } from 'node:module';\nconst require = __createRequire(import.meta.url);" } })
   server = createServer((req, res) => {
     res.writeHead(req.url === '/fail' ? 500 : 200, { 'content-type': 'application/json', ...(req.url === '/old/login' ? { 'set-cookie': 'sid=1; Path=/' } : {}) })
+    if (req.url?.endsWith('/issue')) { res.end(JSON.stringify({ access: `live${req.url.split('/')[1]}tok9876` })); return }
     res.end(JSON.stringify({ path: req.url, who: req.headers['x-who'] ?? null, cookie: req.headers.cookie ?? null }))
   })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => { port = (server.address() as { port: number }).port; r() }))
@@ -188,8 +189,13 @@ describe('dispatch-run compare', () => {
     expected.rules.push({ id: 'a1', pairKey: pairKeyOf(user.id), kind: 'accept', accept: { change: 'changed', path: 'path', from: '/old/user', to: '/new/user' } })
     const strict = newComparison('Strict', { ...envs, scope: { collectionId: shop.id, folderId: null } })
     const cookies = newComparison('Cookies', { ...envs, scope: { collectionId: auth.id, folderId: null }, setup: [login.id] })
+    // A login that stores the token it gets back: the value is secret from then on, though nobody typed it.
+    const keys = newCollection('Keys')
+    const issue = { ...newRequest({ name: 'Issue', url: '{{base}}/issue', collectionId: keys.id, sort: 1 }), scripts: { pre: '', post: "pm.environment.set('token', pm.response.json().access)" } }
+    const echo = { ...newRequest({ name: 'Echo', url: '{{base}}/echo?k={{token}}', collectionId: keys.id, sort: 2 }), headers: [kv('X-Who', '{{token}}')] }
+    const tokens = newComparison('Tokens', { ...envs, scope: { collectionId: keys.id, folderId: null }, setup: [issue.id] })
     d = join(dir, 'compare-ws')
-    for (const f of workspaceToFiles({ space: { id: 'ws2', name: 'Compare' }, collections: [shop, auth], folders: [], requests: [user, make, login, me], environments: [legacy, v2], flows: [], comparisons: [expected, strict, cookies] }, (v) => stringify(v, { lineWidth: 0 }))) {
+    for (const f of workspaceToFiles({ space: { id: 'ws2', name: 'Compare' }, collections: [shop, auth, keys], folders: [], requests: [user, make, login, me, issue, echo], environments: [legacy, v2], flows: [], comparisons: [expected, strict, cookies, tokens] }, (v) => stringify(v, { lineWidth: 0 }))) {
       mkdirSync(join(d, f.path, '..'), { recursive: true }); writeFileSync(join(d, f.path), f.text)
     }
   })
@@ -229,6 +235,13 @@ describe('dispatch-run compare', () => {
     expect(r.out).toContain('  who: "<hidden>" → "<hidden>"')
     for (const text of [r.out, readFileSync(join(dir, 'sec.json'), 'utf8'), readFileSync(join(dir, 'sec.xml'), 'utf8')]) {
       expect(text).not.toContain('oldsecret123'); expect(text).not.toContain('newsecret456')
+    }
+  })
+  it('a token a setup login stores during the run is hidden too', async () => {
+    const r = await exec(['compare', d, '--comparison', 'Tokens', '--json', join(dir, 'tok.json'), '--junit', join(dir, 'tok.xml')])
+    expect(r.out).toMatch(/Echo .*new/)
+    for (const text of [r.out, readFileSync(join(dir, 'tok.json'), 'utf8'), readFileSync(join(dir, 'tok.xml'), 'utf8')]) {
+      expect(text).not.toContain('liveoldtok9876'); expect(text).not.toContain('livenewtok9876')
     }
   })
   it('JUnit has one testcase per pair, new differences as failures', async () => {

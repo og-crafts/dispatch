@@ -99,7 +99,10 @@ anything but letters and digits as `_` (`Platform v2` → `PLATFORM_V2`). `DISPA
 folder's encrypted secrets file as for other commands.
 
 Output: one line per pair with its state, then each new difference as `path: old → new` (values cut to 80
-characters). Exit code: **0** when every pair matches or differs only as expected (skipped pairs don't fail the
+characters). Secrets never reach the output or the reports: values of fields and headers named like secrets
+(`token`, `cookie`, `authorization`, …), anything that looks like a token, and the value of every secret variable,
+including one a setup login set during the run, show as `<hidden>`. Ignored differences are listed without their
+values. Exit code: **0** when every pair matches or differs only as expected (skipped pairs don't fail the
 run), **1** for new differences, errors or a failed setup, **2** for usage errors such as an unknown comparison
 name.
 

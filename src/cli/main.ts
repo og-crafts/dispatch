@@ -323,11 +323,13 @@ async function main(argv: string[]): Promise<number> {
     const allowWrites = !!opts['allow-writes']
     // Secret values (filled from DISPATCH_SECRET_*) never reach the console or the reports.
     const known = [...environments.flatMap((e) => e.variables), ...ws.collections.flatMap((c) => c.variables ?? []), ...globals].filter((v) => v.secret || isSecretName(v.key)).map((v) => v.value).filter(Boolean)
-    const ro = { known }
+    const ro = { known: new Set(known) }
+    const learn = (xs: string[]) => { for (const x of xs) ro.known.add(x) }
     console.log(bold(`Comparison: ${cmp.name}`), dim(`old: ${envName(cmp.oldEnvId)}, new: ${envName(cmp.newEnvId)}`))
     if (allowWrites) console.log(yellow(`POST, PUT, PATCH and DELETE will create, change or delete data on ${envName(cmp.oldEnvId)}${cmp.oldEnvId === cmp.newEnvId ? '' : ` and on ${envName(cmp.newEnvId)}`}.`))
     const r = await runComparison({ comparison: cmp, collections: ws.collections, folders: ws.folders, requests: ws.requests, environments, globals, settings, allowWrites }, transport, pipeline, {
-      onPair: (p) => {
+      onPair: (p, _done, _total, secrets) => {
+        learn(secrets)
         const mark = p.state === 'matches' || p.state === 'expected' || p.state === 'setup-ok' ? green('✓') : p.state === 'skipped' ? dim('·') : red('✗')
         console.log(`${mark} ${p.setup ? 'Setup: ' : ''}${p.name} ${dim(p.path)}  ${p.state === 'new' || p.state === 'error' || p.state === 'setup-failed' ? red(pairStateText(p)) : pairStateText(p)}`)
         for (const s of ['old', 'new'] as const) if (p[s].error) console.log(red(`    ${s}: ${scrubText(p[s].error!, ro)}`))
@@ -335,6 +337,7 @@ async function main(argv: string[]): Promise<number> {
         if (p.truncated) console.log(dim(`  and ${p.truncated} more`))
       },
     })
+    learn(r.secrets)
     if (r.error) console.log(red(scrubText(r.error, ro)))
     for (const s of ['old', 'new'] as const) if (r.setupFailed[s]) console.log(red(`Setup failed on the ${s} side, so its pairs were not sent.`))
     if (one(opts, 'json')) writeFileSync(one(opts, 'json')!, compareToJson(r, cmp.name, ro))

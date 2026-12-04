@@ -268,7 +268,7 @@ describe('reports keep secrets out', () => {
   it('JSON, JUnit and the console lines hide secret values; ignored differences carry no values', () => {
     const p = pair()
     expect(p.differences.find((d) => d.path === '$headers.set-cookie')!.state).toBe('ignored')
-    const result = { pairs: [p], error: null, setupFailed: { old: false, new: false }, finalEnvironments: { old: null, new: null }, startEnvironments: { old: null, new: null }, durationMs: 1, stopped: 'done' as const }
+    const result = { pairs: [p], error: null, setupFailed: { old: false, new: false }, finalEnvironments: { old: null, new: null }, startEnvironments: { old: null, new: null }, durationMs: 1, stopped: 'done' as const, secrets: [] }
     const known = ['hunter22secret', 'hunter33secret']
     const texts = [compareToJson(result, 'X', { known }), compareToJUnit(result, 'X', { known }), ...p.differences.map((d) => differenceLine(d, { known }))]
     for (const t of texts) for (const secret of ['OLDSESSION123', 'NEWSESSION456', 'tokOLD1234567', 'tokNEW7654321', 'hunter22secret', 'hunter33secret', 'keyOLD99999', 'keyNEW88888']) expect(t).not.toContain(secret)
