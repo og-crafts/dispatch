@@ -250,21 +250,36 @@ export function pairStateText(r: PairResult): string {
  * CLI passes every secret variable's value). */
 export interface ReportOptions { known?: Iterable<string> }
 
-type Scrub = { value: (path: string, v: Json | undefined) => Json | undefined; text: (s: string) => string }
+type Scrub = { value: (path: string, v: Json | undefined, also?: string) => Json | undefined; path: (p: string) => string; text: (s: string) => string }
 
-/** Hides secrets in a difference's values: secret-named fields and headers (cookies, tokens) whole, token patterns
- * and known values inside strings. */
+/** A path that leads into a secret: any field on the way named like one (`session.id`, `credentials[0].value`),
+ * or a list item picked by a secret-named key. */
+function secretPath(path: string): boolean {
+  return parsePath(path).some((s) => (typeof s === 'string' ? isSecretName(s) : typeof s === 'object' && isSecretName(s.key)))
+}
+
+/** Hides secrets in a difference: values on a secret path or under a secret-named field whole (at any depth), token
+ * patterns and known values inside strings, and the parts of a path that are secrets themselves (an item's
+ * `[token=…]`, a map keyed by an API key). */
 function scrubber(o: ReportOptions = {}): Scrub {
   const red = new Redactor(o.known ?? [])
   const leaf = (key: string | null, x: Json): Json => (looksSecret(key, x) ? HIDDEN : typeof x === 'string' ? red.text(x) : x)
+  const walk = (x: Json, key: string | null): Json => {
+    if (x === null || typeof x !== 'object') return leaf(key, x)
+    if (Array.isArray(x)) return x.map((y) => walk(y, key)) // items keep their list's name
+    return Object.fromEntries(Object.entries(x).map(([k, y]) => [k, isSecretName(k) && y !== null ? HIDDEN : walk(y, k)]))
+  }
+  const path = (p: string) => red.text(p
+    .replace(/\[([^=\]]+)=((?:[^\]"]|"(?:[^"\\]|\\.)*")*)\]/g, (m, k: string) => (isSecretName(k) ? `[${k}=${HIDDEN}]` : m))
+    .split('.').map((seg) => (seg && looksSecret(null, seg.replace(/\[.*$/, '')) ? HIDDEN : seg)).join('.'))
   return {
     text: (t) => red.text(t),
-    value: (path, v) => {
+    path,
+    value: (p, v, also) => {
       if (v === undefined || v === null) return v
-      const last = parsePath(path).filter((x): x is string => typeof x === 'string').at(-1) ?? null
-      if (typeof v !== 'object') return leaf(last, v)
-      if (last && isSecretName(last)) return HIDDEN // a whole object under a secret name (credentials, session)
-      return JSON.parse(JSON.stringify(v, (k, x: Json) => (x !== null && typeof x === 'object' ? x : leaf(k || last, x)))) as Json
+      if (secretPath(p) || (also !== undefined && secretPath(also))) return HIDDEN
+      const last = parsePath(p).filter((x): x is string => typeof x === 'string').at(-1) ?? null
+      return walk(v, last)
     },
   }
 }
@@ -276,12 +291,13 @@ const cut = (v: unknown) => { const s = v === undefined ? '(missing)' : JSON.str
 
 function lineWith(d: Classified, x: Scrub): string {
   const v = (y: Json | undefined) => cut(x.value(d.path, y))
+  const at = x.path(d.path)
   switch (d.kind) {
-    case 'renamed': return `${d.path} → ${d.to} (renamed)`
-    case 'body': return `${d.path}: the bodies differ`
-    case 'added': return `${d.path}: (missing) → ${v(d.new)}`
-    case 'removed': return `${d.path}: ${v(d.old)} → (missing)`
-    default: return `${d.path}: ${v(d.old)} → ${v(d.new)}`
+    case 'renamed': return `${at} → ${x.path(d.to ?? '')} (renamed)`
+    case 'body': return `${at}: the bodies differ`
+    case 'added': return `${at}: (missing) → ${v(d.new)}`
+    case 'removed': return `${at}: ${v(d.old)} → (missing)`
+    default: return `${at}: ${v(d.old)} → ${v(d.new)}`
   }
 }
 
@@ -299,11 +315,14 @@ export function compareToJson(r: CompareRunResult, name: string, o?: ReportOptio
   const x = scrubber(o)
   const side = (s: SideResult) => ({ method: s.method, url: x.text(s.url), status: s.payload?.status ?? null, timeMs: s.timeMs, error: s.error && x.text(s.error), skipped: s.skipped,
     tests: s.tests.map((t) => ({ ...t, error: t.error && x.text(t.error) })) })
-  const diff = ({ lines: _l, old, new: nw, ...d }: Classified) => (d.state === 'ignored' ? d : { ...d, ...(old !== undefined && { old: x.value(d.path, old) }), ...(nw !== undefined && { new: x.value(d.path, nw) }) })
+  const diff = ({ lines: _l, old, new: nw, ...raw }: Classified) => {
+    const d = { ...raw, path: x.path(raw.path), ...(raw.to !== undefined && { to: x.path(raw.to) }) }
+    return d.state === 'ignored' ? d : { ...d, ...(old !== undefined && { old: x.value(raw.path, old, raw.to) }), ...(nw !== undefined && { new: x.value(raw.path, nw, raw.to) }) }
+  }
   return JSON.stringify({
     name, durationMs: r.durationMs, stopped: r.stopped, error: r.error, setupFailed: r.setupFailed,
     pairs: r.pairs.map((p) => ({ key: p.key, name: p.name, path: p.path, setup: p.setup, explicit: p.explicit, state: p.state, summary: pairStateText(p), old: side(p.old), new: side(p.new),
-      differences: p.differences.map(diff), truncated: p.truncated, notes: p.notes })),
+      differences: p.differences.map(diff), truncated: p.truncated, notes: p.notes.map(x.path) })),
   }, null, 2)
 }
 

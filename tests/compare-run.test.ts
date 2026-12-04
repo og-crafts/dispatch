@@ -276,6 +276,18 @@ describe('reports keep secrets out', () => {
     const ignored = JSON.parse(texts[0]).pairs[0].differences.find((d: { path: string }) => d.path === '$headers.set-cookie')
     expect(ignored).toEqual({ path: '$headers.set-cookie', kind: 'changed', state: 'ignored', ruleId: expect.any(String) })
   })
+  it('hides secrets in paths, under any secret-named parent, inside objects and across renames', () => {
+    const rules = [...newComparison('X').rules, { id: 'k', pairKey: null, kind: 'arrayKey' as const, path: 'sessions', key: 'token' }, { id: 'i', pairKey: null, kind: 'ignore' as const, path: 'sessions[token=tokIGN0987654].n' }]
+    const p = reclassifyPair({ key: 'p', name: 'Me', path: 'Auth', setup: false, explicit: true,
+      old: side([], JSON.stringify({ sessions: [{ token: 'tokOLD12345', n: 1 }, { token: 'tokIGN0987654', n: 1 }], session: { id: 'aaaaaaaa1' }, credentials: [{ value: 'olds3cretval' }], auth: null, a: { k: 'hunter2hunter2' }, name: 'Ann' })),
+      new: side([], JSON.stringify({ sessions: [{ token: 'tokOLD12345', n: 2 }, { token: 'tokIGN0987654', n: 2 }], session: { id: 'bbbbbbbb2' }, credentials: [{ value: 'news3cretval' }], auth: { tokens: ['opaqueRefresh99'] }, password: { k: 'hunter2hunter2' }, name: 'Bo' })),
+      differences: [], truncated: 0, notes: [], state: 'matches' }, rules)
+    expect(p.differences.some((d) => d.kind === 'renamed' && d.to === 'password')).toBe(true)
+    const result = { pairs: [p], error: null, setupFailed: { old: false, new: false }, finalEnvironments: { old: null, new: null }, startEnvironments: { old: null, new: null }, durationMs: 1, stopped: 'done' as const, secrets: [] }
+    const texts = [compareToJson(result, 'X'), compareToJUnit(result, 'X'), ...p.differences.map((d) => differenceLine(d))]
+    for (const t of texts) for (const secret of ['tokOLD12345', 'tokIGN0987654', 'aaaaaaaa1', 'bbbbbbbb2', 'olds3cretval', 'news3cretval', 'opaqueRefresh99', 'hunter2hunter2']) expect(t).not.toContain(secret)
+    expect(texts[0]).toContain('"Bo"') // ordinary values stay readable
+  })
   it('rating again after a rule change re-uses the diff (no parsing again)', () => {
     const p = pair()
     const spy = vi.spyOn(JSON, 'parse')

@@ -54,7 +54,7 @@ function validSide(s: unknown): boolean {
     case 'request': return str(s.requestId)
     case 'example': return str(s.requestId) && str(s.exampleId)
     case 'history': return str(s.historyId)
-    case 'payload': return typeof s.status === 'number' && Array.isArray(s.headers) && str(s.body)
+    case 'payload': return typeof s.status === 'number' && Array.isArray(s.headers) && s.headers.every((h) => Array.isArray(h) && h.length === 2 && str(h[0]) && str(h[1])) && str(s.body)
     default: return false
   }
 }
@@ -77,11 +77,12 @@ function validRule(r: unknown): r is Rule {
 
 export function normalizeComparison(c: Partial<Comparison> & { id: string }): Comparison {
   return {
-    name: 'Comparison', docs: '', updatedAt: Date.now(), oldEnvId: null, newEnvId: null, scope: null,
+    name: 'Comparison', docs: '', updatedAt: Date.now(), oldEnvId: null, newEnvId: null,
     ...c,
     pairs: Array.isArray(c.pairs) ? c.pairs.filter((p) => obj(p) && str(p.id) && validSide(p.old) && validSide(p.new)) : [],
     rules: Array.isArray(c.rules) ? c.rules.filter(validRule) : [],
-    setup: Array.isArray(c.setup) ? c.setup : [], allowWrites: c.allowWrites === true,
+    scope: obj(c.scope) && str(c.scope.collectionId) && (c.scope.folderId === null || c.scope.folderId === undefined || str(c.scope.folderId)) ? { collectionId: c.scope.collectionId, folderId: c.scope.folderId ?? null } : null,
+    setup: Array.isArray(c.setup) ? c.setup.filter(str) : [], allowWrites: c.allowWrites === true,
   }
 }
 

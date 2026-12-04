@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { acceptFrom, ignoreInstead, newComparison, normalizeComparison, orphanRules, pairKeyOf, planPairs, secretHits } from '../src/core/compare'
+import { acceptFrom, ignoreInstead, newComparison, normalizeComparison, orphanRules, pairKeyOf, planPairs, secretHits, type Comparison } from '../src/core/compare'
 import { DEFAULT_HEADER_IGNORES, type Classified } from '../src/core/jsonDiff'
 import { newCollection, newFolder, newRequest } from '../src/core/types'
 
@@ -114,4 +114,13 @@ test('normalizeComparison drops rules and pairs it cannot use (a hand-edited fil
   ] as never })
   expect(c.rules.map((r) => r.id)).toEqual(['ok', 'acc', 'key'])
   expect(c.pairs.map((p) => p.id)).toEqual(['p'])
+})
+
+test('normalizeComparison keeps broken headers, setup ids and scope out (they would crash a run or an import)', () => {
+  const c = normalizeComparison({ id: 'c', setup: [null, 'r1', 3] as unknown as string[], scope: { collectionId: 5 } as unknown as Comparison['scope'],
+    pairs: [{ id: 'p', old: { kind: 'payload', status: 200, headers: [null], body: '{}' }, new: { kind: 'request', requestId: 'r' } }] as unknown as Comparison['pairs'] })
+  expect(c.setup).toEqual(['r1'])
+  expect(c.scope).toBeNull()
+  expect(c.pairs).toEqual([])
+  expect(normalizeComparison({ id: 'd', scope: { collectionId: 'col', folderId: null } }).scope).toEqual({ collectionId: 'col', folderId: null })
 })
