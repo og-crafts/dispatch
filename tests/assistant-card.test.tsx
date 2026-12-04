@@ -110,7 +110,7 @@ describe('what a card shows', () => {
     expect(cards()[0].textContent).toContain('line 6000')
     expect(b('Apply')!.disabled).toBe(false)
     expect(performance.now() - started).toBeLessThan(15_000)
-  })
+  }, 20_000) // real time: React 19's development build records a stack for every element (about 5 s here); production builds don't
 })
 
 describe('deciding', () => {

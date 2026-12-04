@@ -33,7 +33,7 @@ const address = (href: string, u: Untrusted, key: number) => (
 
 function CodeBlock({ code }: { code: string }) {
   const [said, setSaid] = useState('Copy')
-  const timer = useRef<ReturnType<typeof setTimeout>>()
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(timer.current), [])
   const copy = async () => {
     let next = 'Copied'

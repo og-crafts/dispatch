@@ -38,7 +38,7 @@ export function useUpdates(ws: Pick<WorkspaceApi, 'ready' | 'settings' | 'setSet
   const savedRef = useRef<UpdateState>({})
   const [found, setFound] = useState<UpdateInfo | null>(null)
   const runStartedAt = useRef(Date.now())
-  const lastCheckAt = useRef<number>()
+  const lastCheckAt = useRef<number | undefined>(undefined)
   const checking = useRef(false)
   const installing = useRef(false)
   const [busy, setBusyState] = useState(false)

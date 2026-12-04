@@ -45,7 +45,7 @@ export function FlowView({ ws, flowId, notify, confirm }: { ws: WorkspaceApi; fl
   const [running, setRunning] = useState<AbortController | null>(null)
   const [drag, setDrag] = useState<{ from: string; port: string; x: number; y: number } | null>(null)
   const canvas = useRef<HTMLDivElement>(null)
-  const saveTimer = useRef<ReturnType<typeof setTimeout>>()
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const dirty = useRef(false)
   const latest = useRef(flow); latest.current = flow
 

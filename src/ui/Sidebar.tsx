@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactElement } from 'react'
 import type { Collection, Folder, RequestDef } from '../core/types'
 import { ASSISTANT_SPACE, bySort, spaceOf } from '../core/types'
 import { INBOX } from '../core/mcpWorkspace'
@@ -208,15 +208,15 @@ export function Sidebar({ ws, dialogs, onExportCollection, onExportPostman, onSh
   )
 
   /** Requests and subfolders under a collection (folderId null) or a folder. Returns null when the filter hides everything. */
-  const children = (c: Collection, parent: string | null): JSX.Element[] => {
+  const children = (c: Collection, parent: string | null): ReactElement[] => {
     const subs = ws.folders.filter((x) => x.collectionId === c.id && x.parentId === parent)
       .map((sub) => ({ sort: sub.sort, name: sub.name, node: () => folderNode(c, sub) }))
     const reqs = ws.requests.filter((r) => r.collectionId === c.id && (r.folderId ?? null) === parent && match(r))
       .map((r) => ({ sort: r.sort, name: r.name, node: () => reqRow(r) }))
-    return [...subs, ...reqs].sort(bySort).map((x) => x.node()).filter((x): x is JSX.Element => x !== null)
+    return [...subs, ...reqs].sort(bySort).map((x) => x.node()).filter((x): x is ReactElement => x !== null)
   }
 
-  const folderNode = (c: Collection, fo: Folder): JSX.Element | null => {
+  const folderNode = (c: Collection, fo: Folder): ReactElement | null => {
     const kids = children(c, fo.id)
     if (f && !kids.length && !fo.name.toLowerCase().includes(f)) return null
     const open = !closed.has(fo.id) || !!f
