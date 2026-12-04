@@ -23,7 +23,7 @@ describe('skipPresent', () => {
     const { result, rest, skipped } = skipPresent(r, {
       collections: new Set([w.shop.id]), environments: new Set([w.env.id]), flows: new Set(), requests: ids([w.items]),
     })
-    expect(skipped).toEqual({ collections: 1, environments: 1, flows: 0, requests: 0 })
+    expect(skipped).toEqual({ collections: 1, environments: 1, flows: 0, requests: 0, comparisons: 0 })
     expect(result.collections.map((c) => c.name)).toEqual(['Pets'])
     expect(result.requests.map((x) => x.name)).toEqual(['Dogs'])
     expect(result.folders).toEqual([])
@@ -45,7 +45,7 @@ describe('skipPresent', () => {
     const { result, skipped } = skipPresent(r, {
       collections: ids(w.all.collections), environments: ids(w.all.environments), flows: ids(w.all.flows), requests: ids(w.all.requests),
     })
-    expect(skipped).toEqual({ collections: 2, environments: 1, flows: 1, requests: 0 })
+    expect(skipped).toEqual({ collections: 2, environments: 1, flows: 1, requests: 0, comparisons: 0 })
     expect([result.collections, result.folders, result.requests, result.environments, result.flows]).toEqual([[], [], [], [], []])
   })
   it('skips loose requests already here and leaves other formats alone', () => {

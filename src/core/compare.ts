@@ -201,3 +201,17 @@ export function acceptFrom(d: Classified, pairKey: string | null, widen?: 'items
   }
   return { id: uid(), pairKey, kind: 'accept', accept }
 }
+
+/** The same comparison with every id it refers to (requests, environments, collection, folder) passed through `f`;
+ * used when an import gives everything fresh ids. Rules keep belonging to the same pairs. */
+export function mapComparisonIds(c: Comparison, f: (id: string) => string): Comparison {
+  const side = (s: Side): Side => (s.kind === 'request' || s.kind === 'example' ? { ...s, requestId: f(s.requestId) } : s)
+  return {
+    ...c,
+    oldEnvId: c.oldEnvId && f(c.oldEnvId), newEnvId: c.newEnvId && f(c.newEnvId),
+    scope: c.scope && { collectionId: f(c.scope.collectionId), folderId: c.scope.folderId && f(c.scope.folderId) },
+    pairs: c.pairs.map((p) => ({ ...p, old: side(p.old), new: side(p.new) })),
+    setup: c.setup.map(f),
+    rules: c.rules.map((r) => (r.pairKey?.startsWith('req:') ? { ...r, pairKey: pairKeyOf(f(r.pairKey.slice(4))) } : r)),
+  }
+}

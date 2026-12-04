@@ -271,13 +271,13 @@ export function App({ transport, engine, browserLauncher, extras = {} }: { trans
       r ??= await importFileAsync(text)
       // A backup brought back skips what you already have (matched by the ids in the file); copies stay one click away.
       const ids = (xs: { id: string }[]) => new Set(xs.map((x) => x.id))
-      const { result, rest, skipped } = skipPresent(r, { collections: ids(ws.allCollections), environments: ids(ws.allEnvironments), flows: ids(ws.allFlows), requests: ids(ws.requests) })
+      const { result, rest, skipped } = skipPresent(r, { collections: ids(ws.allCollections), environments: ids(ws.allEnvironments), flows: ids(ws.allFlows), requests: ids(ws.requests), comparisons: ids(ws.allComparisons) })
       await ws.importWorkspace(result)
       const n = (x: number, w: string) => x && `${x} ${w}${x > 1 ? 's' : ''}`
       const list = (xs: (string | 0)[]) => { const a = xs.filter(Boolean) as string[]; return a.length > 1 ? `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}` : a.join('') }
-      const counts = (w: ImportResult) => ([n(w.collections.length, 'collection'), n(w.folders.length, 'folder'), n(w.requests.length, 'request'), n(w.environments.length, 'environment'), n(w.flows?.length ?? 0, 'flow')].filter(Boolean).join(', '))
+      const counts = (w: ImportResult) => ([n(w.collections.length, 'collection'), n(w.folders.length, 'folder'), n(w.requests.length, 'request'), n(w.environments.length, 'environment'), n(w.flows?.length ?? 0, 'flow'), n(w.comparisons?.length ?? 0, 'comparison')].filter(Boolean).join(', '))
       const what = counts(result)
-      const gone = list([n(skipped.collections, 'collection'), n(skipped.requests, 'request'), n(skipped.environments, 'environment'), n(skipped.flows, 'flow')])
+      const gone = list([n(skipped.collections, 'collection'), n(skipped.requests, 'request'), n(skipped.environments, 'environment'), n(skipped.flows, 'flow'), n(skipped.comparisons, 'comparison')])
       track('imported', { format: r.source })
       const notes = r.warnings.length ? ` ${r.warnings.length} note${r.warnings.length > 1 ? 's' : ''}: ${r.warnings.slice(0, 3).join(' ')}${r.warnings.length > 3 ? ' …' : ''}` : ''
       if (!gone) notify(`Imported ${what || 'nothing'}.${notes}`)
@@ -291,7 +291,7 @@ export function App({ transport, engine, browserLauncher, extras = {} }: { trans
   }
 
   // Backups and exports cover every workspace.
-  const workspace = () => ({ collections: ws.allCollections, folders: ws.folders, requests: ws.requests, environments: ws.allEnvironments, globals: ws.globals, flows: ws.allFlows })
+  const workspace = () => ({ collections: ws.allCollections, folders: ws.folders, requests: ws.requests, environments: ws.allEnvironments, globals: ws.globals, flows: ws.allFlows, comparisons: ws.allComparisons })
   const onExport = async () => {
     try {
       if (await saveTextFile(`dispatch-backup-${new Date().toISOString().slice(0, 10)}.json`, exportWorkspace(workspace())))

@@ -6,7 +6,7 @@ import { resetVaultForTests, secretsOf, seal, unseal, vaultKey } from './vault'
 
 /** Everything lives in this device's IndexedDB; nothing is sent anywhere except the requests you send. */
 const NAME = 'dispatch'
-const VERSION = 4
+const VERSION = 5
 export const HISTORY_LIMIT = 200
 let opening: Promise<IDBDatabase> | null = null
 
@@ -26,6 +26,7 @@ export function open(): Promise<IDBDatabase> {
       if (ev.oldVersion < 2) db.createObjectStore('folders', { keyPath: 'id' })
       if (ev.oldVersion < 3) db.createObjectStore('backups', { keyPath: 'id' }).createIndex('at', 'at')
       if (ev.oldVersion < 4) db.createObjectStore('flows', { keyPath: 'id' })
+      if (ev.oldVersion < 5) db.createObjectStore('comparisons', { keyPath: 'id' })
     }
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => reject(req.error)
@@ -207,8 +208,9 @@ export const putCookieJars = inTurn(async (jars: Record<string, StoredCookie[]>)
 export async function putLegacyCookiesForTests(list: StoredCookie[]) { await put('meta', await (await sealer())(JSON.stringify(list)), 'cookies') }
 
 /** Writes a whole workspace (imports) in one transaction. */
-async function putManyNow(plain: { collections?: Collection[]; folders?: Folder[]; requests?: RequestDef[]; environments?: Environment[]; flows?: Flow[]; spaces?: () => Space[] }) {
+async function putManyNow(plain: { collections?: Collection[]; folders?: Folder[]; requests?: RequestDef[]; environments?: Environment[]; flows?: Flow[]; comparisons?: Comparison[]; spaces?: () => Space[] }) {
   if (plain.flows?.length) for (const f of plain.flows) await putFlowNow(f)
+  if (plain.comparisons?.length) for (const c of plain.comparisons) await putComparisonNow(c)
   const f = await sealer()
   const data = {
     collections: plain.collections && await Promise.all(plain.collections.map((c) => secretsOf.collection(c, f))),
@@ -247,7 +249,7 @@ export async function getOpenTabs(): Promise<{ tabs: RequestDef[]; active: numbe
 
 // ---------- local backups ----------
 
-export interface BackupData { collections: Collection[]; folders: Folder[]; requests: RequestDef[]; environments: Environment[]; globals: KV[]; flows?: Flow[] }
+export interface BackupData { collections: Collection[]; folders: Folder[]; requests: RequestDef[]; environments: Environment[]; globals: KV[]; flows?: Flow[]; comparisons?: Comparison[] }
 export interface BackupInfo { id: string; at: number; reason: 'daily' | 'manual' | 'before-restore' | 'before-folder'; counts: { collections: number; requests: number; environments: number } }
 export const BACKUP_KEEP = 10
 
@@ -261,6 +263,7 @@ export async function addBackup(plain: BackupData, reason: BackupInfo['reason'])
     environments: await Promise.all(plain.environments.map((e) => secretsOf.environment(e, f))),
     globals: await secretsOf.globals(plain.globals, f),
     flows: plain.flows ?? [],
+    comparisons: plain.comparisons ?? [],
   }
   const info: BackupInfo = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, at: Date.now(), reason,
     counts: { collections: data.collections.length, requests: data.requests.length, environments: data.environments.length } }
@@ -290,6 +293,7 @@ export async function getBackup(id: string): Promise<BackupData | null> {
     environments: await Promise.all(b.data.environments.map((e) => secretsOf.environment(e, f))),
     globals: await secretsOf.globals(b.data.globals ?? [], f),
     flows: b.data.flows ?? [],
+    comparisons: (b.data.comparisons ?? []).map(normalizeComparison),
   }
 }
 
@@ -304,13 +308,14 @@ export const replaceAll = inTurn(async (data: BackupData) => {
     globals: await secretsOf.globals(data.globals, f),
   }
   const db = await open()
-  const t = db.transaction(['collections', 'folders', 'requests', 'environments', 'meta', 'flows'], 'readwrite')
+  const t = db.transaction(['collections', 'folders', 'requests', 'environments', 'meta', 'flows', 'comparisons'], 'readwrite')
   for (const s of ['collections', 'folders', 'requests', 'environments'] as const) {
     t.objectStore(s).clear()
     for (const x of sealed[s]) t.objectStore(s).put(x)
   }
   t.objectStore('meta').put(sealed.globals, 'globals')
   if (data.flows) { t.objectStore('flows').clear(); for (const x of data.flows) t.objectStore('flows').put(x) }
+  if (data.comparisons) { t.objectStore('comparisons').clear(); for (const x of data.comparisons) t.objectStore('comparisons').put(x) }
   await done(t)
 })
 
@@ -355,6 +360,13 @@ export const listFlows = () => all<Flow>('flows')
 const putFlowNow = (f: Flow) => put('flows', f)
 export const putFlow = inTurn(putFlowNow)
 export const deleteFlow = inTurn((id: string) => del('flows', id))
+
+// ---------- comparisons ----------
+import { normalizeComparison, type Comparison } from './compare'
+export const listComparisons = async () => (await all<Comparison>('comparisons')).map(normalizeComparison)
+const putComparisonNow = (c: Comparison) => put('comparisons', c)
+export const putComparison = inTurn(putComparisonNow)
+export const deleteComparison = inTurn((id: string) => del('comparisons', id))
 
 // ---------- MCP sign-ins (tokens; sealed, never exported) ----------
 import type { McpSignIn } from './mcpAuth'

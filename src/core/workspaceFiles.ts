@@ -5,12 +5,14 @@
  *   collections/<slug>/...               each collection in the collection-folder format (fileFormat.ts)
  *   environments/<slug>.env.yaml         one environment; secret values left empty
  *   flows/<slug>.flow.yaml               one flow
+ *   comparisons/<slug>.compare.yaml      one comparison (reference payloads and accepted values as they are)
  *
  * Written to merge well in git: one file per item, ids kept, no timestamps, whole-number canvas positions.
  * Secrets never go into the files; reading fills the blanks from what this device has.
  */
 import { type FileEntry, type Parse, type Stringify, collectionToFiles, filesToCollection, slug } from './fileFormat'
 import type { Flow, FlowEdge, FlowNode } from './flows'
+import { mapComparisonIds, normalizeComparison, type Comparison } from './compare'
 import type { Collection, Environment, Folder, KV, RequestDef, Space } from './types'
 
 export const WORKSPACE_FILE = 'dispatch.workspace.yaml'
@@ -23,6 +25,8 @@ export interface WorkspaceContent {
   requests: RequestDef[]
   environments: Environment[]
   flows: Flow[]
+  /** Optional when writing (older callers); always there when read. */
+  comparisons?: Comparison[]
 }
 
 /** File names from item names, unique within a directory and stable: ties go by id, then get -2, -3… */
@@ -56,13 +60,20 @@ export function workspaceToFiles(w: WorkspaceContent, stringify: Stringify): Fil
   for (const f of w.flows) {
     files.push({ path: `flows/${flowNames.get(f.id)}.flow.yaml`, text: stringify({ id: f.id, name: f.name, ...(f.docs ? { docs: f.docs } : {}), nodes: f.nodes.map(node), edges: f.edges.map(edge) }) })
   }
+  const compNames = names(w.comparisons ?? [])
+  for (const c of w.comparisons ?? []) {
+    files.push({ path: `comparisons/${compNames.get(c.id)}.compare.yaml`, text: stringify({
+      id: c.id, name: c.name, ...(c.docs ? { docs: c.docs } : {}), oldEnvId: c.oldEnvId, newEnvId: c.newEnvId, scope: c.scope,
+      allowWrites: c.allowWrites, setup: c.setup, pairs: c.pairs, rules: c.rules,
+    }) })
+  }
   return files
 }
 
 /** What this device already has, to fill secrets the files leave blank. */
 export interface LocalItems { collections: Collection[]; folders: Folder[]; requests: RequestDef[]; environments: Environment[] }
 
-export interface WorkspaceRead extends WorkspaceContent { warnings: string[] }
+export interface WorkspaceRead extends WorkspaceContent { comparisons: Comparison[]; warnings: string[] }
 
 /** True when the files hold a workspace (as opposed to an empty folder or a single collection folder). */
 export const isWorkspaceFolder = (files: FileEntry[]) => files.some((f) => f.path === WORKSPACE_FILE)
@@ -93,7 +104,7 @@ export function filesToWorkspace(files: FileEntry[], parse: Parse, local: LocalI
     seen.add(s); return s
   }
 
-  const out: WorkspaceRead = { space, collections: [], folders: [], requests: [], environments: [], flows: [], warnings }
+  const out: WorkspaceRead = { space, collections: [], folders: [], requests: [], environments: [], flows: [], comparisons: [], warnings }
   // Collections: one sub-folder each.
   const colDirs = [...new Set([...byPath.keys()].filter((p) => p.startsWith('collections/')).map((p) => p.split('/')[1]).filter(Boolean))].sort()
   for (const dir of colDirs) {
@@ -140,6 +151,15 @@ export function filesToWorkspace(files: FileEntry[], parse: Parse, local: LocalI
       edges: (Array.isArray(d.edges) ? d.edges : []).map((e: any) => ({ id: String(e.id ?? crypto.randomUUID()), from: String(e.from), port: String(e.port), to: String(e.to) })),
     })
   }
+  // Comparisons.
+  for (const path of [...byPath.keys()].filter((p) => /^comparisons\/[^/]+\.compare\.yaml$/.test(p)).sort()) {
+    const d = read(path)
+    if (!d) continue
+    out.comparisons.push(normalizeComparison({
+      ...d, id: fresh(d.id, path), name: String(d.name ?? path.slice('comparisons/'.length, -'.compare.yaml'.length)), docs: String(d.docs ?? ''),
+      workspaceId: space.id, updatedAt: Date.now(),
+    }))
+  }
   return out
 }
 
@@ -151,7 +171,7 @@ export function filesToWorkspace(files: FileEntry[], parse: Parse, local: LocalI
  */
 export function reIdTaken(w: WorkspaceRead, taken: Set<string>): WorkspaceRead {
   const map = new Map<string, string>()
-  for (const x of [...w.collections, ...w.folders, ...w.requests, ...w.environments, ...w.flows]) {
+  for (const x of [...w.collections, ...w.folders, ...w.requests, ...w.environments, ...w.flows, ...w.comparisons]) {
     if (taken.has(x.id) && !map.has(x.id)) map.set(x.id, crypto.randomUUID())
   }
   if (!map.size) return w
@@ -167,6 +187,7 @@ export function reIdTaken(w: WorkspaceRead, taken: Set<string>): WorkspaceRead {
       ...f, id: id(f.id),
       nodes: f.nodes.map((n) => (n.config.requestId && map.has(n.config.requestId) ? { ...n, config: { ...n.config, requestId: id(n.config.requestId) } } : n)),
     })),
+    comparisons: w.comparisons.map((c) => ({ ...mapComparisonIds(c, id), id: id(c.id) })),
     warnings: [...w.warnings, `${map.size} item${map.size > 1 ? 's' : ''} in this folder already belong${map.size > 1 ? '' : 's'} to another workspace on this device (a copied folder?), so this workspace got ${map.size > 1 ? 'copies' : 'a copy'} with new ids.`],
   }
 }

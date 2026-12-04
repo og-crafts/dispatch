@@ -17,6 +17,7 @@ import { type ScriptEngine, scriptPipeline, mergeVars } from '../core/scriptPipe
 import { WorkerEngine } from '../core/workerEngine'
 import { type Scope, ruleFor, setVar, withRule, withoutRule } from '../core/extract'
 import { type Flow, type FlowRun, type FlowStep, newFlow, runFlow } from '../core/flows'
+import { type Comparison, newComparison } from '../core/compare'
 import { FAKE } from '../core/fake'
 import { authPipeline } from '../core/auth'
 import { effectiveAuth } from '../core/prepare'
@@ -56,6 +57,7 @@ export type View =
   | { kind: 'schedules' }
   | { kind: 'spaces' }
   | { kind: 'flow'; id: string }
+  | { kind: 'compare'; id: string; pair?: string }
 
 export interface Result {
   sent: PreparedRequest
@@ -185,6 +187,9 @@ export function useWorkspace(opts: WorkspaceOptions = {}) {
   const [flows, setFlows, flowsRef] = useLive<Flow[]>([])
   /** Flows deleted in this session. A late save (an editor closing, a pending timer) must not bring them back (#14). */
   const deletedFlows = useRef(new Set<string>())
+  const [comparisons, setComparisons, comparisonsRef] = useLive<Comparison[]>([])
+  /** Comparisons deleted in this session; a late save must not bring them back (as with flows). */
+  const deletedComparisons = useRef(new Set<string>())
   const aborts = useRef(new Map<string, AbortController>())
   const [engine] = useState<ScriptEngine>(() => opts.engine ?? new WorkerEngine())
   const [pipeline] = useState<Pipeline>(() => {
@@ -221,6 +226,7 @@ export function useWorkspace(opts: WorkspaceOptions = {}) {
       setSpacesState(await db.getSpaces())
       sweepChats().catch(() => {}) // chats of a workspace removed before its chats were
       setFlows(await db.listFlows())
+      setComparisons(await db.listComparisons())
       if (transport instanceof CookieTransport) {
         const saved = await db.getCookieJars(jarKey(e.some((x) => x.id === s.activeEnvId) ? s.activeEnvId : null, s.activeSpaceId))
         if (!live) return
@@ -630,14 +636,17 @@ export function useWorkspace(opts: WorkspaceOptions = {}) {
       collections: w0.collections.map((c) => (known(c.workspaceId) && c.workspaceId !== DEFAULT_SPACE.id ? c : { ...c, workspaceId: here })),
       environments: w0.environments.map((e) => (known(e.workspaceId) && e.workspaceId !== DEFAULT_SPACE.id ? e : { ...e, workspaceId: here })),
       flows: w0.flows?.map((x) => (known(x.workspaceId) && x.workspaceId !== DEFAULT_SPACE.id ? x : { ...x, workspaceId: here })),
+      comparisons: w0.comparisons?.map((x) => (known(x.workspaceId) && x.workspaceId !== DEFAULT_SPACE.id ? x : { ...x, workspaceId: here })),
     }
     for (const f of w.flows ?? []) deletedFlows.current.delete(f.id) // Undo and imports bring flows back on purpose.
+    for (const c of w.comparisons ?? []) deletedComparisons.current.delete(c.id)
     await db.putMany(w)
     setCollections((cs) => [...cs, ...w.collections].sort(byName))
     setFolders((fs) => [...fs, ...w.folders])
     setRequests((rs) => [...rs, ...w.requests])
     setEnvironments((es) => [...es, ...w.environments].sort(byName))
     if (w.flows?.length) setFlows((fs) => [...fs.filter((f) => !w.flows!.some((x) => x.id === f.id)), ...w.flows!])
+    if (w.comparisons?.length) setComparisons((cs) => [...cs.filter((c) => !w.comparisons!.some((x) => x.id === c.id)), ...w.comparisons!])
     if (w.globals?.length) {
       const now = globalsRef.current
       const merged = [...now, ...w.globals.filter((g) => !now.some((x) => x.key === g.key))]
@@ -683,6 +692,29 @@ export function useWorkspace(opts: WorkspaceOptions = {}) {
   const activeSpaceId = spaces.some((x) => x.id === settings.activeSpaceId) ? settings.activeSpaceId : DEFAULT_SPACE.id
   const visibleCollections = useMemo(() => collections.filter((c) => spaceOf(c) === activeSpaceId), [collections, activeSpaceId])
   const visibleFlows = useMemo(() => flows.filter((f) => spaceOf(f) === activeSpaceId), [flows, activeSpaceId])
+
+  // ---------- comparisons ----------
+  const addComparison = useCallback(async (init: Partial<Comparison> & { name: string }) => {
+    const c = { ...newComparison(init.name, init), workspaceId: settingsRef.current.activeSpaceId }
+    await db.putComparison(c); setComparisons((cs) => [...cs, c]); return c
+  }, [])
+  const updateComparison = useCallback(async (c: Comparison) => {
+    if (deletedComparisons.current.has(c.id)) return
+    const next = { ...c, updatedAt: Date.now() }
+    setComparisons((cs) => cs.map((x) => (x.id === c.id ? next : x))); await db.putComparison(next)
+  }, [])
+  const duplicateComparison = useCallback(async (c: Comparison) => {
+    const d: Comparison = { ...structuredClone(c), id: uid(), name: `${c.name} copy`, updatedAt: Date.now() }
+    await db.putComparison(d); setComparisons((cs) => [...cs, d]); return d
+  }, [])
+  const removeComparison = useCallback(async (id: string) => {
+    const c = comparisonsRef.current.find((x) => x.id === id)
+    deletedComparisons.current.add(id)
+    await db.deleteComparison(id); setComparisons((cs) => cs.filter((x) => x.id !== id))
+    setView((v) => (v.kind === 'compare' && v.id === id ? { kind: 'request' } : v))
+    if (c) toTrash(`“${c.name}”`, { comparisons: [c] })
+  }, [toTrash]) // eslint-disable-line react-hooks/exhaustive-deps
+  const visibleComparisons = useMemo(() => comparisons.filter((c) => spaceOf(c) === activeSpaceId), [comparisons, activeSpaceId])
   const visibleEnvironments = useMemo(() => environments.filter((e) => spaceOf(e) === activeSpaceId), [environments, activeSpaceId])
   const saveSpaces = useCallback(async (next: Space[]) => { setSpacesState(next); await db.putSpaces(next) }, [])
   /** Linked folders' state for the Workspaces page and collection pages, keyed like db.FolderState. */
@@ -979,7 +1011,7 @@ export function useWorkspace(opts: WorkspaceOptions = {}) {
    * doesn't have are removed, the folder's items are added or updated (ids kept, moved here if they were elsewhere).
    * Collections with a folder of their own are left alone. Callers take a backup first.
    */
-  const replaceSpaceContents = useCallback(async (spaceId: string, w: { collections: Collection[]; folders: Folder[]; requests: RequestDef[]; environments: Environment[]; flows: Flow[] }, opts: FromFolder = {}) => inTurn(async () => {
+  const replaceSpaceContents = useCallback(async (spaceId: string, w: { collections: Collection[]; folders: Folder[]; requests: RequestDef[]; environments: Environment[]; flows: Flow[]; comparisons?: Comparison[] }, opts: FromFolder = {}) => inTurn(async () => {
     if (opts.ifUnchanged && !unchanged()) return false
     // What to remove is decided on what was here when `w` was worked out (this render): an item added or moved in since
     // isn't missing from the folder. One that has left since stays where it went.
@@ -987,6 +1019,9 @@ export function useWorkspace(opts: WorkspaceOptions = {}) {
     const goneCols = collections.filter((c) => inSpace(c) && !c.linkedDir && !w.collections.some((x) => x.id === c.id) && collectionsRef.current.some((x) => x.id === c.id && inSpace(x) && !x.linkedDir)).map((c) => c.id)
     const goneEnvs = environments.filter((e) => inSpace(e) && !w.environments.some((x) => x.id === e.id) && environmentsRef.current.some((x) => x.id === e.id && inSpace(x))).map((e) => e.id)
     const goneFlows = flows.filter((f) => inSpace(f) && !w.flows.some((x) => x.id === f.id)).map((f) => f.id)
+    // A folder read without comparisons (an older caller) leaves this workspace's comparisons alone.
+    const wComps = w.comparisons
+    const goneComps = wComps ? comparisonsRef.current.filter((c) => inSpace(c) && !wComps.some((x) => x.id === c.id)).map((c) => c.id) : []
     if (opts.trashLabel) {
       const spaceCols = new Set(collections.filter((c) => inSpace(c) && !c.linkedDir).map((c) => c.id))
       const keep = new Set(w.requests.map((r) => r.id))
@@ -996,8 +1031,9 @@ export function useWorkspace(opts: WorkspaceOptions = {}) {
         requests: requests.filter((r) => r.collectionId && spaceCols.has(r.collectionId) && !keep.has(r.id)),
         environments: environments.filter((e) => goneEnvs.includes(e.id)),
         flows: flows.filter((f) => goneFlows.includes(f.id)),
+        comparisons: comparisonsRef.current.filter((c) => goneComps.includes(c.id)),
       }
-      if (gone.collections!.length || gone.requests!.length || gone.environments!.length || gone.flows!.length) toTrash(opts.trashLabel, gone)
+      if (gone.collections!.length || gone.requests!.length || gone.environments!.length || gone.flows!.length || gone.comparisons!.length) toTrash(opts.trashLabel, gone)
     }
     const colIds = new Set([...goneCols, ...w.collections.map((c) => c.id)])
     const savedBefore = requestsRef.current
@@ -1005,15 +1041,18 @@ export function useWorkspace(opts: WorkspaceOptions = {}) {
     for (const id of goneEnvs) { await db.deleteEnvironment(id); dropJar(id) }
     for (const id of goneFlows) { deletedFlows.current.add(id); await db.deleteFlow(id) }
     for (const f of w.flows) deletedFlows.current.delete(f.id)
+    for (const id of goneComps) { deletedComparisons.current.add(id); await db.deleteComparison(id) }
+    for (const c of wComps ?? []) deletedComparisons.current.delete(c.id)
     await db.putMany(w)
     setCollections((cs) => [...cs.filter((c) => !colIds.has(c.id)), ...w.collections].sort(byName))
     setFolders((fs) => [...fs.filter((f) => !colIds.has(f.collectionId)), ...w.folders])
     setRequests((rs) => [...rs.filter((r) => !r.collectionId || !colIds.has(r.collectionId)), ...w.requests])
     setEnvironments((es) => [...es.filter((e) => !goneEnvs.includes(e.id) && !w.environments.some((x) => x.id === e.id)), ...w.environments].sort(byName))
     setFlows((fs) => [...fs.filter((f) => !goneFlows.includes(f.id) && !w.flows.some((x) => x.id === f.id)), ...w.flows])
+    if (wComps) setComparisons((cs) => [...cs.filter((c) => !goneComps.includes(c.id) && !wComps.some((x) => x.id === c.id)), ...wComps])
     setTabs((ts) => ts.map((t) => refreshTab(t, w.requests, savedBefore, opts)))
     if (settingsRef.current.activeEnvId && goneEnvs.includes(settingsRef.current.activeEnvId)) setSettings({ activeEnvId: null })
-    setView((v) => (v.kind === 'flow' && goneFlows.includes(v.id) ? { kind: 'request' } : v))
+    setView((v) => ((v.kind === 'flow' && goneFlows.includes(v.id)) || (v.kind === 'compare' && goneComps.includes(v.id)) ? { kind: 'request' } : v))
     return true
   }), [collections, folders, requests, environments, flows, setSettings, toTrash, inTurn]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1060,7 +1099,7 @@ export function useWorkspace(opts: WorkspaceOptions = {}) {
     return last.label
   }, [importWorkspace])
 
-  const snapshot = useCallback((): db.BackupData => ({ collections: collectionsRef.current, folders: foldersRef.current, requests: requestsRef.current, environments: environmentsRef.current, globals: globalsRef.current, flows: flowsRef.current }), [])
+  const snapshot = useCallback((): db.BackupData => ({ collections: collectionsRef.current, folders: foldersRef.current, requests: requestsRef.current, environments: environmentsRef.current, globals: globalsRef.current, flows: flowsRef.current, comparisons: comparisonsRef.current }), [])
   const backupNow = useCallback(async (reason: db.BackupInfo['reason'] = 'manual') => {
     await db.addBackup(snapshot(), reason); setBackups(await db.listBackups())
   }, [snapshot])
@@ -1071,6 +1110,8 @@ export function useWorkspace(opts: WorkspaceOptions = {}) {
     await db.addBackup(snapshot(), 'before-restore')
     await db.replaceAll(data)
     deletedFlows.current.clear()
+    deletedComparisons.current.clear()
+    if (data.comparisons) setComparisons(data.comparisons)
     setCollections(data.collections.sort(byName)); setFolders(data.folders); setRequests(data.requests)
     setEnvironments(data.environments.sort(byName)); setGlobalsState(data.globals); if (data.flows) setFlows(data.flows)
     setBackups(await db.listBackups()); setView({ kind: 'request' })
@@ -1218,6 +1259,7 @@ export function useWorkspace(opts: WorkspaceOptions = {}) {
     applyProposal, undoProposal, isUnsaved, recordNow,
     trash, undoDelete, backups, backupNow, restoreBackup, placeItems, sortByName, copyItems, saveTabTo, removeRequests, replaceCollection,
     flows: visibleFlows, allFlows: flows, addFlow, updateFlow, duplicateFlow, duplicateCollection, removeFlow, runFlowNow,
+    comparisons: visibleComparisons, allComparisons: comparisons, addComparison, updateComparison, duplicateComparison, removeComparison,
     spaces, activeSpaceId, switchSpace, addSpace, addSpaceFrom, setSpaceFolder, setSpaceFolderId, renameSpace, removeSpace, moveToSpace, setSpaceAi, setSpaceSecrets,
     replaceSpaceContents, folderStatus, setFolderStatus,
     /** Everything, across workspaces (exports, backups, file sync). The plain lists below are this workspace's. */
