@@ -199,7 +199,7 @@ export function useWorkspace(opts: WorkspaceOptions = {}) {
   /** Cookies of environments deleted in this session, for Undo. */
   const droppedJars = useRef(new Map<string, StoredCookie[]>())
   const dropJar = (id: string) => { const kept = jars.get(id).entries(); if (kept.length) droppedJars.current.set(id, kept); jars.delete(id) }
-  const jarTimer = useRef<ReturnType<typeof setTimeout>>()
+  const jarTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const saveJars = useRef(() => { clearTimeout(jarTimer.current); jarTimer.current = undefined; void db.putCookieJars(jars.entries()) })
   // Closing right after a change must not lose it.
   useEffect(() => {

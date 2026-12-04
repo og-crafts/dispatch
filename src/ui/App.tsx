@@ -133,7 +133,7 @@ export function App({ transport, engine, browserLauncher, extras = {} }: { trans
   const mcpHost = useMcpHost(ws)
   const { ask, confirm, askNote, askSave, askPlace, node: dialog } = useDialogs()
   const [toast, setToast] = useState<{ text: string; action?: { label: string; run: () => void } } | null>(null)
-  const toastTimer = useRef<ReturnType<typeof setTimeout>>()
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const fileInput = useRef<HTMLInputElement>(null)
   const brunoInput = useRef<HTMLInputElement>(null)
   const [assistantOpen, setAssistantOpen] = useState(false)

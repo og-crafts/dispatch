@@ -4,7 +4,7 @@ export const MIN_W = 300, MAX_W = 720
 const WORK = 320, BESIDE = 1200
 
 /** Whether the panel lies over the work area (which then can't be reached) or beside it, and how wide it may be. */
-export function usePanelLayout(panel: RefObject<HTMLElement>, open: boolean): { over: boolean; most: number } {
+export function usePanelLayout(panel: RefObject<HTMLElement | null>, open: boolean): { over: boolean; most: number } {
   const [layout, setLayout] = useState({ over: window.innerWidth < BESIDE, most: MAX_W })
   useLayoutEffect(() => {
     if (!open) return
