@@ -196,9 +196,24 @@ unpack it from `apt-get download libasound2t64` with `dpkg-deb -x` and set `LD_L
   `new Function` inside the script Worker (ajv and handlebars compile there too); the main bundle has no eval. Whether a
   worker loaded from the app gets the page's CSP differs between engines, and the macOS/Linux webviews (WebKit) couldn't
   be tested on 2026-11-21, so it stays until scripts are checked with it removed on all three OSes.
+- Anything that writes comparison results outside the app (console, JSON, JUnit, logs) must go through the
+  scrubber in `compareRun.ts` (`differenceLine`, `compareToJson`, `compareToJUnit`, `scrubText`) with the run's
+  `secrets`; paths are scrubbed too (`[token=…]` item keys). The planted-secret tests in `compare-run`/`cli` pin it.
+- The full suite at default parallelism sometimes fails timing tests under load (linked-workspace vault, assistant
+  card undo, cookies UI, themes); they pass alone. Use `npx vitest run --maxWorkers=4` for a count to quote.
 - MCP sign-in redirects to `http://127.0.0.1:33418/callback`, which a registered client is bound to; tests use 33419.
 
 ## Where we left off
+
+**Resume here (2026-12-05): API compare.** Built 2026-12-04 without owner input (as asked), as stacked PRs
+**#115–#119** (`feature/api-compare`, `-2` … `-5`; #115 → main). Spec `docs/superpowers/specs/2026-12-04-api-compare-design.md`,
+plan `docs/superpowers/plans/2026-12-04-api-compare.md`, guide `docs/COMPARE.md`. Two independent reviews done; all
+Critical/Important findings fixed with tests (the secret and crash fixes are only in #119: land the stack together,
+bottom first, keep base branches). Suite 1739/1739 (`--maxWorkers=4`), `npm run build` and `build:cli` pass.
+Rulings and deferred minors: the comment on #119. Kan card "API compare (#115–#119)" is in **Testing**.
+**Next:** (1) owner reviews and merges #115→#119; (2) Windows desktop check of the comparison screens (not done;
+screenshots in all three looks light/dark were checked in vite preview only); (3) pick from the deferred minors
+(quoted keys in Accept-for-every-item, numeric/short secrets, `$status`/`$headers` namespace clash, 20 000-line pane cap).
 
 Updated 2026-11-24. **Pending work is tracked on the Kan board "Dispatch"**
 (https://kanban.gautamlabs.io/boards/mb7hut0k7z77; CLI: `KAN_BOARD=mb7hut0k7z77 ~/bin/kan show|card|move|note|desc`).
