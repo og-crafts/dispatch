@@ -944,6 +944,22 @@ export function useWorkspace(opts: WorkspaceOptions = {}) {
     return placeItems(top, parent, beforeId, { folders: outFolders, requests: outRequests })
   }, [placeItems])
 
+  /**
+   * Copies a collection with its folders and requests, in their order, as "<name> copy". The copy is never linked to a
+   * folder: two collections writing into one folder would overwrite each other.
+   */
+  const duplicateCollection = useCallback(async (c: Collection) => {
+    const copy: Collection = { ...structuredClone(c), id: uid(), name: `${c.name} copy`, linkedDir: '', updatedAt: Date.now(), variables: c.variables.map((v) => ({ ...v, id: uid() })) }
+    await db.putCollection(copy)
+    setCollections((cs) => [...cs, copy].sort(byName))
+    const top = [
+      ...foldersRef.current.filter((f) => f.collectionId === c.id && f.parentId === null).map((f) => ({ kind: 'folder' as const, id: f.id, sort: f.sort, name: f.name })),
+      ...requestsRef.current.filter((r) => r.collectionId === c.id && (r.folderId ?? null) === null).map((r) => ({ kind: 'request' as const, id: r.id, sort: r.sort, name: r.name })),
+    ].sort(bySort).map(({ kind, id }) => ({ kind, id }))
+    if (top.length) await copyItems(top, { collectionId: copy.id, folderId: null })
+    return copy
+  }, [copyItems])
+
   /** Saves an open tab into a collection or folder (a new request, or a saved one with its edits, moved there). */
   const saveTabTo = useCallback(async (tabId: string, parent: { collectionId: string; folderId: string | null }, beforeId: string | null = null) => {
     const t = tabs.find((x) => x.id === tabId)
@@ -1201,7 +1217,7 @@ export function useWorkspace(opts: WorkspaceOptions = {}) {
   return {
     applyProposal, undoProposal, isUnsaved, recordNow,
     trash, undoDelete, backups, backupNow, restoreBackup, placeItems, sortByName, copyItems, saveTabTo, removeRequests, replaceCollection,
-    flows: visibleFlows, allFlows: flows, addFlow, updateFlow, duplicateFlow, removeFlow, runFlowNow,
+    flows: visibleFlows, allFlows: flows, addFlow, updateFlow, duplicateFlow, duplicateCollection, removeFlow, runFlowNow,
     spaces, activeSpaceId, switchSpace, addSpace, addSpaceFrom, setSpaceFolder, setSpaceFolderId, renameSpace, removeSpace, moveToSpace, setSpaceAi, setSpaceSecrets,
     replaceSpaceContents, folderStatus, setFolderStatus,
     /** Everything, across workspaces (exports, backups, file sync). The plain lists below are this workspace's. */

@@ -14,18 +14,18 @@
     "build:cli": "node scripts/build-cli.mjs"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "1.13.0",
+    "@anthropic-ai/sdk": "1.14.0",
     "@codemirror/autocomplete": "^6.20.4",
-    "@codemirror/commands": "^6.11.1",
+    "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-html": "^6.4.12",
     "@codemirror/lang-javascript": "^6.2.5",
     "@codemirror/lang-json": "^6.0.2",
     "@codemirror/lang-xml": "^6.1.0",
     "@codemirror/language": "^6.13.1",
     "@codemirror/lint": "^6.9.8",
-    "@codemirror/search": "^6.7.2",
+    "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
-    "@codemirror/view": "^6.43.15",
+    "@codemirror/view": "^6.44.2",
     "@fontsource-variable/manrope": "^5.3.0",
     "@lezer/highlight": "^1.2.5",
     "@sentry/browser": "11.20.0",
@@ -46,12 +46,12 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "2.12.5",
+    "@tauri-apps/cli": "2.12.6",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@types/chai": "^5.2.3",
     "@types/crypto-js": "^4.2.2",
-    "@types/lodash": "^4.17.27",
+    "@types/lodash": "^4.17.28",
     "@types/node": "^22.20.5",
     "@types/react": "^18.3.31",
     "@types/react-dom": "^18.3.7",
@@ -60,7 +60,7 @@
     "jsdom": "^31.0.1",
     "typescript": "5.6",
     "vite": "^6.4.5",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "bin": {
     "dispatch-run": "dist-cli/dispatch-run.mjs"
