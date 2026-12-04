@@ -35,8 +35,12 @@ export function McpPane({ ws, notify, confirm, ask }: { ws: WorkspaceApi; notify
   const conn = conns.get(d.id)
   useEffect(() => { if (!conn) return; conn.listeners.add(tick); return () => { conn.listeners.delete(tick) } }, [conn])
   const [busy, setBusy] = useState(false)
-  const [tab, setTab] = useState<'tools' | 'resources' | 'prompts' | 'log'>('tools')
-  const [result, setResult] = useState<any>(null)
+  type Tab = 'tools' | 'resources' | 'prompts' | 'log'
+  const [tab, setTab] = useState<Tab>('tools')
+  /** The last result of each tab: one tab's answer never shows under another. */
+  const [results, setResults] = useState<Partial<Record<Tab, any>>>({})
+  const result = results[tab] ?? null
+  const setResult = (v: any, on: Tab = tab) => setResults((r) => ({ ...r, [on]: v }))
   const [promptArgs, setPromptArgs] = useState<Record<string, string>>({})
   const fill = (t: string) => interpolate(t, scopeFor(prepareContext(ws.runContext(d), d)))
   const desktop = ws.transport.unrestricted
@@ -106,7 +110,7 @@ export function McpPane({ ws, notify, confirm, ask }: { ws: WorkspaceApi; notify
   }
 
   const connect = async () => {
-    setBusy(true); setResult(null)
+    setBusy(true); setResults({})
     try {
       await conns.get(d.id)?.client.close().catch(() => {})
       conns.delete(d.id)
@@ -154,8 +158,9 @@ export function McpPane({ ws, notify, confirm, ask }: { ws: WorkspaceApi; notify
   }
   const disconnect = async () => { await conn?.client.close().catch(() => {}); conns.delete(d.id); tick() }
   const run = async (what: () => Promise<unknown>) => {
+    const on = tab // the answer belongs to the tab that asked, even if another is open by the time it comes
     setBusy(true)
-    try { setResult(await what()) } catch (e) { setResult({ error: e instanceof Error ? e.message : String(e) }) } finally { setBusy(false) }
+    try { setResult(await what(), on) } catch (e) { setResult({ error: e instanceof Error ? e.message : String(e) }, on) } finally { setBusy(false) }
   }
   const tool = conn?.tools.find((t) => t.name === m.tool)
 
