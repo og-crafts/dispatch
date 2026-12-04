@@ -7,13 +7,13 @@
  */
 import { planPairs, type Comparison, type PlannedPair, type Side } from './compare'
 import { classify, diffPayloads, rulesFor, type Classified, type Payload } from './jsonDiff'
-import { execute, sendOptions, type Pipeline, type RunContext } from './runtime'
+import { execute, isWriteMethod, sendOptions, type Pipeline, type RunContext } from './runtime'
 import type { Transport } from './transport'
-import type { Collection, Environment, Folder, HistoryEntry, KV, RequestDef, Settings, TestResult } from './types'
+import { uid, type Collection, type Environment, type Folder, type HistoryEntry, type KV, type RequestDef, type Settings, type TestResult } from './types'
 
 export type SideName = 'old' | 'new'
 
-export const isWrite = (method: string) => !['GET', 'HEAD'].includes(method.toUpperCase())
+export const isWrite = isWriteMethod
 
 export interface SideResult {
   payload: Payload | null
@@ -47,7 +47,7 @@ export interface CompareRunConfig {
   allowWrites: boolean
   /** Pair keys to run (the pair view runs one); setup still runs first. */
   only?: string[]
-  /** The cookie jar each side uses. */
+  /** The cookie jar each side uses; without it each side gets a jar of its own for this run (never one in use elsewhere). */
   jarFor?: (side: SideName) => string
 }
 
@@ -56,16 +56,21 @@ export interface CompareRunResult {
   /** Why nothing ran (an environment that's gone). */
   error: string | null
   setupFailed: Record<SideName, boolean>
-  /** Each side's environment variables at the end (null without an environment), to save to that environment. */
+  /** Each side's environment variables at the end, to save to that environment (null without one, and for both
+   * when the two sides use the same environment: they would overwrite each other). */
   finalEnvironments: Record<SideName, KV[] | null>
+  /** Each side's environment variables when the run started, to merge the changes into what is there now. */
+  startEnvironments: Record<SideName, KV[] | null>
   durationMs: number
   stopped: 'done' | 'cancelled'
 }
 
 const failedTests = (s: SideResult) => s.tests.some((t) => !t.passed)
+/** A setup request failed on a side: an error, a failing test, gone, or skipped by its own script. */
+const setupFailedOn = (s: SideResult) => !!s.error || !!s.skipped || failedTests(s)
 
 export function pairState(r: Pick<PairResult, 'old' | 'new' | 'differences' | 'setup'>): PairState {
-  if (r.setup) return r.old.error || r.new.error || r.old.skipped === 'missing' || r.new.skipped === 'missing' || failedTests(r.old) || failedTests(r.new) ? 'setup-failed' : 'setup-ok'
+  if (r.setup) return setupFailedOn(r.old) || setupFailedOn(r.new) ? 'setup-failed' : 'setup-ok'
   if (r.old.skipped || r.new.skipped) return 'skipped'
   if (r.old.error || r.new.error || !r.old.payload || !r.new.payload) return 'error'
   if (r.differences.some((d) => d.state === 'new')) return 'new'
@@ -83,7 +88,9 @@ const fromResponse = (r: { status: number; headers: [string, string][]; body: st
 export async function runComparison(cfg: CompareRunConfig, transport: Transport, pipeline: Pipeline, hooks: { onPair?: (r: PairResult, done: number, total: number) => void; signal?: AbortSignal } = {}): Promise<CompareRunResult> {
   const started = Date.now()
   const c = cfg.comparison
-  const result: CompareRunResult = { pairs: [], error: null, setupFailed: { old: false, new: false }, finalEnvironments: { old: null, new: null }, durationMs: 0, stopped: 'done' }
+  const result: CompareRunResult = { pairs: [], error: null, setupFailed: { old: false, new: false }, finalEnvironments: { old: null, new: null }, startEnvironments: { old: null, new: null }, durationMs: 0, stopped: 'done' }
+  const run = uid()
+  const jarFor = cfg.jarFor ?? ((side: SideName) => `compare:${run}:${side}`)
   const envOf = (id: string | null) => (id ? cfg.environments.find((e) => e.id === id) : null)
   for (const [side, id] of [['old', c.oldEnvId], ['new', c.newEnvId]] as const) {
     if (id && !envOf(id)) { result.error = `The environment of the ${side} side no longer exists. Pick another one for this comparison.`; return result }
@@ -98,19 +105,21 @@ export async function runComparison(cfg: CompareRunConfig, transport: Transport,
   if (cfg.only) { const only = new Set(cfg.only); plan = plan.filter((p) => p.setup || only.has(p.key)) }
   plan = [...plan.filter((p) => p.setup), ...plan.filter((p) => !p.setup)]
 
-  async function send(r: RequestDef, side: SideName): Promise<SideResult> {
+  async function send(r: RequestDef, side: SideName, setup: boolean): Promise<SideResult> {
     const s = state[side]
     const ctx: RunContext = {
       collection: r.collectionId ? s.collections.get(r.collectionId) ?? null : null,
-      folders: cfg.folders, environment: s.environment, globals: s.globals, locals: s.locals, sideJar: cfg.jarFor?.(side),
+      folders: cfg.folders, environment: s.environment, globals: s.globals, locals: s.locals, sideJar: jarFor(side),
+      readOnly: !setup && !cfg.allowWrites,
     }
     const x = await execute(r, ctx, transport, sendOptions(r, cfg.settings, hooks.signal), pipeline)
+    if (ctx.locals) s.locals = ctx.locals // scripts replace the map (dx.vars)
     if (x.changes.environment && s.environment) s.environment = { ...s.environment, variables: x.changes.environment }
     if (x.changes.collection && ctx.collection) s.collections.set(ctx.collection.id, { ...ctx.collection, variables: x.changes.collection })
     if (x.changes.globals) s.globals = x.changes.globals
     return {
       payload: x.response ? fromResponse(x.response) : null, timeMs: x.response?.timeMs ?? null,
-      error: x.skipped ? null : x.error, skipped: x.skipped ? 'script' : null, tests: x.tests, url: x.sent.url, method: x.sent.method,
+      error: x.skipped || x.writeBlocked ? null : x.error, skipped: x.writeBlocked ? 'writes' : x.skipped ? 'script' : null, tests: x.tests, url: x.sent.url, method: x.sent.method,
     }
   }
 
@@ -129,12 +138,16 @@ export async function runComparison(cfg: CompareRunConfig, transport: Transport,
         const r = byId.get(sd.requestId)
         if (!r) return blank('missing')
         if (!setup && result.setupFailed[side]) return blank('setup-failed')
-        return send(r, side)
+        return send(r, side, setup)
       }
     }
   }
 
-  const methodOf = (sd: Side) => (sd.kind === 'request' ? byId.get(sd.requestId)?.method ?? 'GET' : 'GET')
+  /** What a side would send, for the write gate: browser logins and other protocols count as writes. */
+  const methodOf = (sd: Side) => {
+    const r = sd.kind === 'request' ? byId.get(sd.requestId) : undefined
+    return !r ? 'GET' : r.protocol === 'http' ? r.method : 'WRITE'
+  }
 
   for (const p of plan) {
     if (hooks.signal?.aborted) { result.stopped = 'cancelled'; break }
@@ -143,7 +156,8 @@ export async function runComparison(cfg: CompareRunConfig, transport: Transport,
     hooks.onPair?.(r, result.pairs.length, plan.length)
   }
   if (hooks.signal?.aborted && result.pairs.length < plan.length) result.stopped = 'cancelled'
-  result.finalEnvironments = { old: state.old.environment?.variables ?? null, new: state.new.environment?.variables ?? null }
+  if (!(c.oldEnvId && c.oldEnvId === c.newEnvId)) result.finalEnvironments = { old: state.old.environment?.variables ?? null, new: state.new.environment?.variables ?? null }
+  result.startEnvironments = { old: envOf(c.oldEnvId)?.variables ?? null, new: envOf(c.newEnvId)?.variables ?? null }
   result.durationMs = Date.now() - started
   return result
 
@@ -158,10 +172,8 @@ export async function runComparison(cfg: CompareRunConfig, transport: Transport,
     const out: Omit<PairResult, 'state'> = { ...base, old: oldR, new: newR }
     if (p.setup) {
       const st = pairState(out)
-      if (st === 'setup-failed') {
-        if (oldR.error || oldR.skipped === 'missing' || failedTests(oldR)) result.setupFailed.old = true
-        if (newR.error || newR.skipped === 'missing' || failedTests(newR)) result.setupFailed.new = true
-      }
+      if (setupFailedOn(oldR)) result.setupFailed.old = true
+      if (setupFailedOn(newR)) result.setupFailed.new = true
       return { ...out, state: st }
     }
     if (oldR.payload && newR.payload && !oldR.skipped && !newR.skipped) {

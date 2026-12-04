@@ -2,7 +2,7 @@ import type { Environment, Collection, KV, LogLine, Method, PreparedRequest, Req
 import { METHODS } from './types'
 import type { Compile, PmRequestData, PmResponseData, ScriptHost, ScriptInput, ScriptOutput, Vars } from './scripts'
 import { SendError, type SendOptions, type Transport } from './transport'
-import { type Execution, type Pipeline, type RunContext, folderChain } from './runtime'
+import { type Execution, type Pipeline, type RunContext, folderChain, isWriteMethod } from './runtime'
 import { cookieKey } from './cookies'
 import { paramsFromUrl, withScheme } from './url'
 
@@ -103,6 +103,7 @@ export function scriptPipeline(o: ScriptPipelineOptions): Pipeline {
   const hostFor = (ctx: RunContext): ScriptHost => ({
     async sendRequest(r: PmRequestData): Promise<PmResponseData> {
       const method = (METHODS.includes(r.method.toUpperCase() as Method) ? r.method.toUpperCase() : 'GET') as Method
+      if (ctx.readOnly && isWriteMethod(method)) throw new Error(`Writes are off for this comparison, so a ${method} isn’t sent.`)
       const p: PreparedRequest = {
         method, url: withScheme(r.url), headers: r.headers.filter((h) => !h.disabled).map((h) => [h.key, h.value]),
         body: r.body.mode === 'none' ? null : r.body.raw, unresolved: [],

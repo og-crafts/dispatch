@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { newComparison, pairKeyOf, type Comparison } from '../src/core/compare'
 import { isWrite, runComparison, type CompareRunConfig } from '../src/core/compareRun'
 import { InlineEngine, scriptPipeline } from '../src/core/scriptPipeline'
-import type { SendOptions, Transport } from '../src/core/transport'
+import { CookieTransport, type SendOptions, type Transport } from '../src/core/transport'
+import { CookieJars } from '../src/core/cookies'
 import { defaultSettings, kv, newCollection, newEnvironment, newRequest, type HistoryEntry, type HttpResponse, type PreparedRequest, type RequestDef } from '../src/core/types'
 
 type Seen = { host: string; path: string; method: string; auth: string; jar?: string }
@@ -158,5 +159,84 @@ describe('runComparison', () => {
     const r = await runComparison(setup([a, b]), t, {})
     expect(r.pairs.map((p) => p.state)).toEqual(['error', 'matches'])
     expect(r.pairs[0].new.error).toMatch(/refused/)
+  })
+
+  describe('the two sides stay apart (review findings)', () => {
+    it('cookies never cross, with no jarFor, the same environment on both sides, or none', async () => {
+      for (const envs of [{ oldEnvId: legacy.id, newEnvId: legacy.id }, { oldEnvId: null, newEnvId: null }]) {
+        const jars = new CookieJars()
+        const seen: string[] = []
+        const inner: Transport = { label: 'x', unrestricted: true, send: async (p) => {
+          const path = new URL(p.url).pathname
+          seen.push(`${path}:${p.headers.find(([k]) => k.toLowerCase() === 'cookie')?.[1] ?? ''}`)
+          return { status: 200, statusText: 'OK', headers: path === '/login' ? [['set-cookie', `sid=${seen.length}`]] : [], body: '{}', binary: false, size: 2, timeMs: 1 }
+        } }
+        const t = new CookieTransport(inner, (k) => jars.get(k ?? 'default'), () => true, () => 'default')
+        const login = req('Login', 'GET', 'http://one.test/login', 1)
+        const me = req('Me', 'GET', 'http://one.test/me', 2)
+        await runComparison(setup([login, me], { ...envs }), t, {})
+        // Pair by pair, old then new: each login sets its own sid; each side's Me sends only its own.
+        expect(seen).toEqual(['/login:', '/login:', '/me:sid=1', '/me:sid=2'])
+        // The jars in use elsewhere (the environment's, the workspace's) are untouched; the run used jars of its own.
+        expect(Object.keys(jars.entries()).every((k) => k.startsWith('compare:'))).toBe(true)
+      }
+    })
+
+    it('a script that turns a GET into a write is not sent while writes are off', async () => {
+      const me = req('Me', 'GET', '{{baseUrl}}/me', 1, { scripts: { pre: "pm.request.method = 'DELETE'", post: '' } })
+      const t = new Fake()
+      const r = await runComparison(setup([me]), t, pipelineFor(t))
+      expect(t.seen).toEqual([])
+      expect(r.pairs[0]).toMatchObject({ state: 'skipped', old: { skipped: 'writes' }, new: { skipped: 'writes' } })
+    })
+
+    it('dx.send with a write method is refused while writes are off', async () => {
+      const me = req('Me', 'GET', '{{baseUrl}}/me', 1, { scripts: { pre: "await dx.send({ url: 'http://side.test/x', method: 'DELETE' })", post: '' } })
+      const t = new Fake()
+      await runComparison(setup([me]), t, pipelineFor(t))
+      expect(t.seen.filter((s) => s.method === 'DELETE')).toEqual([])
+    })
+
+    it('browser requests count as writes unless they are setup', async () => {
+      const web = req('Web login', 'GET', 'http://login.test', 1, { protocol: 'browser' })
+      const r = await runComparison(setup([web]), new Fake(), {})
+      expect(r.pairs[0].state).toBe('skipped')
+    })
+
+    it('dx.vars chain from request to request on a side', async () => {
+      const login = req('Login', 'POST', '{{baseUrl}}/login', 1, { scripts: { pre: '', post: "dx.vars.set('tok', dx.response.json('t'))" } })
+      const me = req('Me', 'GET', '{{baseUrl}}/me', 2, { headers: [kv('Authorization', 'Bearer {{tok}}')] })
+      const t = new Fake((s) => (s.path === '/login' ? { body: JSON.stringify({ t: s.host === 'old.test' ? 'o' : 'n' }) } : {}))
+      await runComparison(setup([login, me], { setup: [login.id] }), t, pipelineFor(t))
+      expect(t.seen.filter((s) => s.path === '/me').map((s) => `${s.host}:${s.auth}`)).toEqual(['old.test:Bearer o', 'new.test:Bearer n'])
+    })
+
+    it('collection variables and globals set on one side are not seen on the other', async () => {
+      const a = req('A', 'POST', '{{baseUrl}}/a', 1, { scripts: { pre: '', post: "if (dx.response.json('side') === 'old') { dx.collection.set('c', 'old-c'); dx.globals.set('g', 'old-g') }" } })
+      const b = req('B', 'GET', '{{baseUrl}}/b', 2, { headers: [kv('X-C', '{{c}}|{{g}}')] })
+      const seen: string[] = []
+      const t: Transport = { label: 'x', unrestricted: true, send: async (p) => {
+        const u = new URL(p.url)
+        if (u.pathname === '/b') seen.push(`${u.host}:${p.headers.find(([k]) => k === 'X-C')?.[1]}`)
+        return { status: 200, statusText: 'OK', headers: [], body: JSON.stringify({ side: u.host === 'old.test' ? 'old' : 'new' }), binary: false, size: 2, timeMs: 1 }
+      } }
+      await runComparison(setup([a, b], { setup: [a.id] }), t, pipelineFor(t))
+      expect(seen).toEqual(['old.test:old-c|old-g', 'new.test:{{c}}|{{g}}'])
+    })
+
+    it('a setup request its own script skips counts as a failed setup', async () => {
+      const login = req('Login', 'POST', '{{baseUrl}}/login', 1, { scripts: { pre: 'dx.skip()', post: '' } })
+      const r = await runComparison(setup([login], { setup: [login.id] }), new Fake(), pipelineFor(new Fake()))
+      expect(r.pairs[0].state).toBe('setup-failed')
+    })
+
+    it('with the same environment on both sides nothing is handed back to save; otherwise the starting rows come too', async () => {
+      const me = req('Me', 'GET', '{{baseUrl}}/me', 1)
+      const same = await runComparison(setup([me], { newEnvId: legacy.id }), new Fake(), {})
+      expect(same.finalEnvironments).toEqual({ old: null, new: null })
+      const two = await runComparison(setup([me]), new Fake(), {})
+      expect(two.startEnvironments.old).toEqual(legacy.variables)
+      expect(two.startEnvironments.new).toEqual(v2.variables)
+    })
   })
 })

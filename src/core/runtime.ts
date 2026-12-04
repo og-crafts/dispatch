@@ -30,7 +30,13 @@ export interface RunContext {
   jar?: string
   /** A jar of its own for this run, whatever the environment (each side of a comparison); wins over the rest. */
   sideJar?: string
+  /** Writes (anything but GET and HEAD, browser logins, requests scripts send) are refused: a comparison with writes off. */
+  readOnly?: boolean
 }
+
+/** Anything but GET and HEAD changes data on the server. */
+export const isWriteMethod = (method: string) => !['GET', 'HEAD'].includes(method.toUpperCase())
+export const WRITES_OFF = 'Not sent: writes are off for this comparison.'
 
 export interface Execution {
   sent: PreparedRequest
@@ -52,6 +58,8 @@ export interface Execution {
   browser?: import('./browser').BrowserRunResult
   /** HTML from dx.visualize() in a post-response script. */
   visualizer?: { html: string }
+  /** Not sent because it would write while writes are off (RunContext.readOnly). */
+  writeBlocked?: boolean
   /** OAuth 2 tokens refreshed while sending, to save back to where the auth lives. */
   authUpdate?: { owner: 'request' | 'folder' | 'collection'; id: string; patch: Partial<Auth> }
 }
@@ -104,6 +112,7 @@ export async function execute(req: RequestDef, ctx: RunContext, transport: Trans
   const opts = { ...sendOpts, jar: sendOpts.jar ?? cookieKey(ctx) }
   const out: Execution = { sent: prepare(req, prepareContext(ctx, req)), response: null, error: null, tests: [], logs: [], changes: noChanges(), base: { environment: ctx.environment?.variables ?? [], collection: ctx.collection?.variables ?? [], globals: ctx.globals } }
   if (req.protocol === 'browser') {
+    if (ctx.readOnly) { out.writeBlocked = true; out.error = WRITES_OFF; return out }
     if (!pipeline.browser) { out.error = 'Browser login needs the desktop app or dispatch-run (a web page can’t start a browser).'; return out }
     try { await pipeline.browser(req, ctx, out, opts.signal) } catch (e) { out.error = e instanceof Error ? e.message : String(e) }
     return out
@@ -114,6 +123,7 @@ export async function execute(req: RequestDef, ctx: RunContext, transport: Trans
     let sent = prepare(finalReq, prepareContext(ctx, finalReq))
     if (pipeline.sign) sent = await pipeline.sign(sent, finalReq, ctx, out)
     out.sent = sent
+    if (ctx.readOnly && isWriteMethod(sent.method)) { out.writeBlocked = true; throw new SendError(WRITES_OFF) }
     if (!sent.url) throw new SendError('Enter a URL to send the request to.')
     try { new URL(sent.url) } catch {
       throw new SendError(sent.unresolved.length
