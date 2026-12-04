@@ -1,8 +1,18 @@
-import type { Auth, AuthKind, OAuth2Grant } from '../core/types'
+import type { Auth, AuthKind, Collection, Folder, OAuth2Grant, RequestDef } from '../core/types'
+import { effectiveAuth } from '../core/prepare'
 
 const LABELS: Record<AuthKind, string> = {
   inherit: 'Inherit from parent', none: 'No auth', basic: 'Basic auth', bearer: 'Bearer token', apikey: 'API key',
   digest: 'Digest auth', oauth2: 'OAuth 2.0', jwt: 'JWT bearer', awsv4: 'AWS Signature v4',
+}
+
+/** Where "Inherit from parent" takes its auth from, nearest folder first, in words. */
+export function inheritedAuthHint(draft: RequestDef, collection: Collection | null | undefined, chain: Folder[]) {
+  const inherited = effectiveAuth({ ...draft, auth: { ...draft.auth, kind: 'inherit' } }, collection ?? null, chain)
+  const source = chain.find((f) => f.auth.kind !== 'inherit')?.name ?? collection?.name
+  return inherited
+    ? `Uses ${source}’s auth (${authLabel(inherited.kind).toLowerCase()}).`
+    : collection ? 'Nothing to inherit: the folders and collection have no auth.' : 'This request isn’t in a collection, so nothing is inherited.'
 }
 
 interface Props {

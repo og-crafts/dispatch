@@ -8,6 +8,7 @@ import { scopeFor } from '../core/prepare'
 import { prepareContext, sendOptions } from '../core/runtime'
 import type { RequestDef } from '../core/types'
 import { KVTable } from './KVTable'
+import { AuthEditor, inheritedAuthHint } from './AuthEditor'
 import { CodeArea } from './CodeArea'
 import type { WorkspaceApi } from './useWorkspace'
 
@@ -42,8 +43,10 @@ export function McpPane({ ws, notify, confirm, ask }: { ws: WorkspaceApi; notify
   const desktop = ws.transport.unrestricted
   const envId = ws.environment?.id ?? null
   const [mine, setMine] = useState<McpSignIn | undefined>(undefined)
-  /** The server's 401, when it wants a sign-in. */
-  const [needSignIn, setNeedSignIn] = useState<{ www: string | null } | null>(null)
+  /** The server's 401: whether the request already sent its own Authorization header (a token it refused). */
+  const [needSignIn, setNeedSignIn] = useState<{ www: string | null; refused: boolean } | null>(null)
+  /** The request's headers and auth, for servers that take a fixed token. Opens by itself after a 401. */
+  const [authOpen, setAuthOpen] = useState(() => d.headers.some((h) => h.enabled && h.key.trim()) || !['inherit', 'none'].includes(d.auth.kind))
   const [signingIn, setSigningIn] = useState(false)
   const serverUrl = m.transport === 'http' && /^https?:\/\//i.test(ws.prepared.url) ? ws.prepared.url : ''
   useEffect(() => { let live = true; void loadSignIns().then((l) => { if (live) setMine(serverUrl ? findSignIn(l, envId, serverUrl) : undefined) }); return () => { live = false } }, [serverUrl, envId])
@@ -148,7 +151,10 @@ export function McpPane({ ws, notify, confirm, ask }: { ws: WorkspaceApi; notify
       setNeedSignIn(null)
       notify(`Connected to ${c.client.serverInfo.name ?? 'the server'}: ${c.tools.length} tools, ${c.resources.length} resources, ${c.prompts.length} prompts.`)
     } catch (e) {
-      if (e instanceof McpAuthError) { conns.delete(d.id); tick(); setNeedSignIn({ www: e.wwwAuthenticate }) }
+      if (e instanceof McpAuthError) {
+        conns.delete(d.id); tick(); setAuthOpen(true)
+        setNeedSignIn({ www: e.wwwAuthenticate, refused: ws.prepared.headers.some(([k]) => k.toLowerCase() === 'authorization') })
+      }
       notify(e instanceof Error ? e.message : String(e))
     } finally { setBusy(false) }
   }
@@ -187,15 +193,24 @@ export function McpPane({ ws, notify, confirm, ask }: { ws: WorkspaceApi; notify
             <span className="goodText">Signed in{ws.environment ? ` for ${ws.environment.name}` : ''}</span>
             <span className="muted">{mine.expiresAt ? (mine.expiresAt > Date.now() ? `token valid for ${ago(mine.expiresAt - Date.now())}` : `token ran out${mine.refreshToken ? '; renews on use' : ''}`) : `since ${ago(Date.now() - mine.signedInAt)} ago`}</span>
             <button type="button" className="btn small" onClick={() => void signOut()}>Sign out</button>
-          </> : <span className="muted">Headers and auth come from the request (switch the protocol to HTTP to edit them).</span>}
+          </> : null}
         </div>
         {needSignIn && !mine && (
           <div className="infoLine small" role="status">
-            This server needs you to sign in{ws.environment ? ` (kept for the ${ws.environment.name} environment)` : ''}.{' '}
+            {needSignIn.refused
+              ? <>The server refused the token from Headers and auth (401). Check it{desktop ? ', or sign in with your account instead' : ''}.{' '}</>
+              : <>This server needs you to sign in{ws.environment ? ` (kept for the ${ws.environment.name} environment)` : ''}.{' '}</>}
             {desktop ? <button type="button" className="btn small primary" disabled={signingIn} onClick={() => void doSignIn()}>{signingIn ? 'Waiting for the browser…' : 'Sign in'}</button>
-              : <>Signing in needs the desktop app; here, paste a token in the request’s Auth tab.</>}
+              : !needSignIn.refused && <>Signing in needs the desktop app.</>}
+            {!needSignIn.refused && <> If it uses a fixed token, put it under Headers and auth below.</>}
           </div>
         )}
+        <details className="small" open={authOpen} onToggle={(e) => setAuthOpen((e.target as HTMLDetailsElement).open)}>
+          <summary>Headers and auth</summary>
+          <AuthEditor auth={d.auth} allowInherit onChange={(auth) => ws.setDraft((x) => ({ ...x, auth }))} inheritedHint={inheritedAuthHint(d, ws.collection, ws.chain)} />
+          <KVTable label="Headers" keyPlaceholder="Header" rows={d.headers} onChange={(headers) => ws.setDraft((x) => ({ ...x, headers }))} />
+          {mine && <p className="muted">While you are signed in, an Authorization header or token here is sent instead of the sign-in.</p>}
+        </details>
       </>}
       {m.transport === 'stdio' && (
         <details className="small"><summary>Environment variables and working folder</summary>
