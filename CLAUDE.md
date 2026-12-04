@@ -12,7 +12,7 @@ about each, without naming or disparaging anyone.
 ## Layout
 
 - `src/core/` — logic with no React, shared by the app and the CLI:
-  - model and storage: `types.ts`, `db.ts` (IndexedDB v4; records normalized on read), `backup.ts` (Dispatch backup,
+  - model and storage: `types.ts`, `db.ts` (IndexedDB v5 since comparisons; records normalized on read), `backup.ts` (Dispatch backup,
     Postman), `openapi.ts` (OpenAPI/Swagger/HAR)
   - building and sending: `vars.ts` + `fake.ts` ({{variables}}), `url.ts`, `prepare.ts` (variables + auth + body),
     `runtime.ts` (`execute`: the one pipeline everything uses), `auth.ts` (JWT, AWS SigV4, Digest, OAuth 2),
@@ -35,13 +35,18 @@ about each, without naming or disparaging anyone.
     in, one reply out; shared by `dispatch-run mcp` (stdio, first collection) and the desktop app's local MCP
     endpoint (every collection in the active workspace, with hooks that save script/token changes like Send does).
   - `mcpLogs.ts`: read-only MCP tools get_logs (the Console), list_history / get_history_entry (sends with responses, open workspace only) and get_environment, offered when Settings → AI assistants → "Let them read the console, history and environments" (`mcpHostLogs`, off by default) is on. Output goes through `Redactor`: get_request's pattern hiding plus every known secret value (secret or secret-named variables, auth fields, sensitive headers, the MCP token) wherever it appears.
+  - comparisons (`docs/COMPARE.md`): `jsonDiff.ts` (structural diff of two payloads, paths, rules, `classify`),
+    `compare.ts` (the saved `Comparison`, `planPairs`, secret check, `acceptFrom`), `compareRun.ts` (`runComparison`:
+    two sides that share nothing, own cookie jar each, writes gated; report words, JSON and JUnit). UI:
+    `CompareView.tsx` (pair view), `CompareReport.tsx`, `CompareSettings.tsx`, `ComparePanes.tsx`. Stored in IndexedDB
+    `comparisons` and as `comparisons/<slug>.compare.yaml` in workspace folders; CLI `dispatch-run compare`.
   - `flows.ts`: flow graph (nodes, wires from output ports) and `runFlow`; straight chains run in a loop, recursion
     only for branches and For each (deep recursion overflowed the stack). Stored in IndexedDB v4 `flows`.
 - `src/ui/` — `useWorkspace.ts` holds all state and actions; one component per view (RequestPane, ResponsePane,
   RunnerView, LoadView, DocsView, MockView, RealtimePane for WebSocket/MQTT/SSE/Socket.IO, GrpcPane, Editors,
   SettingsView/CookiesView, BackupsView, Schedules, ResponseHistory…). `editor/codemirror.ts` is the lazy editor;
   `CodeArea` falls back to a textarea in jsdom. `linkedDirs.ts` syncs collections to folders.
-- App shell: `Sidebar.tsx` is a nav rail (Home, the four library sections as tabs, Runner/Load test/Schedules,
+- App shell: `Sidebar.tsx` is a nav rail (Home, the five library sections as tabs (Collections, Flows, Comparisons, History, Environments), Runner/Load test/Schedules,
   Workspaces, Settings) plus a library panel that folds (pick the open section again) and resizes (edge handle in
   the gap, arrow keys; width in localStorage `dispatch.sideWidth`). Pages open as one extra tab in the tab bar
   (`TabBar` `page`), so requests are one click away. `HomeView.tsx` is the Home page; `Icons.tsx` the line icons.
@@ -74,7 +79,7 @@ about each, without naming or disparaging anyone.
   `docs/TELEMETRY.md`. Never put user content in an event.
 - `src/ui/FlowView.tsx` — the flow canvas (absolutely placed blocks, SVG wires, pointer drag; every wire can also
   be set from the side panel's “Then go to” selects, which is what keyboard users and tests use).
-- `src/cli/main.ts` — `dispatch-run` (run, `load`, `mock`, `mcp`, `flow`); bundled by `scripts/build-cli.mjs`.
+- `src/cli/main.ts` — `dispatch-run` (run, `load`, `mock`, `mcp`, `flow`, `compare`); bundled by `scripts/build-cli.mjs`.
 - `src-tauri/src/lib.rs` — send/cancel (proxy, mTLS, CA certs), save files, open URL, OAuth loopback, mock server
   sockets, SSE streams, notifications, collection folders (pick/read/write);
   `grpc.rs` — gRPC (tonic + prost-reflect + protox); `mcp_host.rs` — local MCP endpoint (127.0.0.1 only,
@@ -169,6 +174,9 @@ unpack it from `apt-get download libasound2t64` with `dpkg-deb -x` and set `LD_L
 - Run `npm run build` before committing, not just tests: a worker-format change once passed tests but broke the
   build. The script worker must stay `worker: { format: 'es' }`.
 - CodeMirror and React: never push a value the editor itself emitted back into it (CodeArea tracks emitted values).
+- Windows, Git Bash: run vitest from `cd 'f:/Projects/OG-Crafts/dispatch'` (lowercase drive). From `/f/...` it loads
+  two copies of the runner and fails with "Cannot read properties of undefined (reading 'config')". If
+  `.git/objects` refuses a write ("Permission denied"), retrying works.
 - Port 4321 is taken on this machine by another app; use other ports for test servers.
 - Tauri commands can't also be `pub` at the crate root; expose a separate pub function for tests.
 - Browser-login tests use Playwright's Chromium with `DISPATCH_BROWSER_ARGS=--no-sandbox` (AppArmor blocks its

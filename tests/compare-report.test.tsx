@@ -133,6 +133,14 @@ describe('settings', () => {
     await waitFor(() => expect(stored().rules.map((r) => r.id)).not.toContain('gone'))
     expect(screen.queryByRole('list', { name: 'Rules for pairs that are gone' })).toBeNull()
   })
+  it('a list can be matched by a key instead of by position', async () => {
+    await open()
+    fireEvent.change(screen.getByLabelText('List path'), { target: { value: 'items' } })
+    fireEvent.change(screen.getByLabelText('Match items by'), { target: { value: 'id' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add' })) })
+    await waitFor(() => expect(stored().rules.at(-1)).toMatchObject({ kind: 'arrayKey', path: 'items', key: 'id', pairKey: null }))
+    expect(screen.getByRole('list', { name: 'Rules' }).textContent).toContain('Match items of items by id')
+  })
   it('scope, name and environments change from the panel', async () => {
     await open()
     fireEvent.change(screen.getByLabelText('Scope'), { target: { value: '' } })

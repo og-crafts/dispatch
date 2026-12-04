@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { orphanRules, type Comparison, type PlannedPair } from '../core/compare'
+import { uid } from '../core/types'
 import type { Rule } from '../core/jsonDiff'
 import type { WorkspaceApi } from './useWorkspace'
 
@@ -42,6 +43,7 @@ export function EnvSelect({ ws, c, which, onChange }: { ws: WorkspaceApi; c: Com
 /** Name, environments, scope, writes and every rule; folded unless there is nothing to compare yet. */
 export function CompareSettings({ ws, c, plan, envs }: { ws: WorkspaceApi; c: Comparison; plan: PlannedPair[]; envs: boolean }) {
   const [name, setName] = useState(c.name)
+  const [list, setList] = useState({ path: '', key: '' })
   const save = (next: Comparison) => void ws.updateComparison(next)
   const orphans = orphanRules(c, plan)
   const live = c.rules.filter((r) => !orphans.includes(r))
@@ -86,6 +88,17 @@ export function CompareSettings({ ws, c, plan, envs }: { ws: WorkspaceApi; c: Co
               <button type="button" className="btn small ghost" onClick={() => drop([r.id])}>Delete</button></li>)}
           </ul>
         ) : <p className="muted small">None yet. Accept or Ignore a difference to add one.</p>}
+        <form className="compareEnvs" onSubmit={(e) => {
+          e.preventDefault()
+          const path = list.path.trim(), key = list.key.trim()
+          if (!path || !key) return
+          save({ ...c, rules: [...c.rules, { id: uid(), pairKey: null, kind: 'arrayKey', path, key }] }); setList({ path: '', key: '' })
+        }}>
+          <label className="field">List path <input aria-label="List path" placeholder="items" value={list.path} onChange={(e) => setList({ ...list, path: e.target.value })} /></label>
+          <label className="field">Match items by <input aria-label="Match items by" placeholder="id" value={list.key} onChange={(e) => setList({ ...list, key: e.target.value })} /></label>
+          <button type="submit" className="btn small" disabled={!list.path.trim() || !list.key.trim()}>Add</button>
+          <span className="muted small grow">Lists are compared by position; a key matches items however they are ordered.</span>
+        </form>
         {!!orphans.length && <>
           <p className="muted small">These rules belong to pairs that are no longer in this comparison.{' '}
             {orphans.length > 1 && <button type="button" className="btn small ghost" onClick={() => drop(orphans.map((r) => r.id))}>Delete all</button>}</p>
