@@ -1,0 +1,162 @@
+import { describe, expect, it } from 'vitest'
+import { newComparison, pairKeyOf, type Comparison } from '../src/core/compare'
+import { isWrite, runComparison, type CompareRunConfig } from '../src/core/compareRun'
+import { InlineEngine, scriptPipeline } from '../src/core/scriptPipeline'
+import type { SendOptions, Transport } from '../src/core/transport'
+import { defaultSettings, kv, newCollection, newEnvironment, newRequest, type HistoryEntry, type HttpResponse, type PreparedRequest, type RequestDef } from '../src/core/types'
+
+type Seen = { host: string; path: string; method: string; auth: string; jar?: string }
+class Fake implements Transport {
+  readonly label = 'fake'; readonly unrestricted = true
+  seen: Seen[] = []
+  constructor(private readonly reply: (s: Seen) => Partial<HttpResponse> = () => ({})) {}
+  async send(p: PreparedRequest, o: SendOptions): Promise<HttpResponse> {
+    const u = new URL(p.url)
+    const s: Seen = { host: u.host, path: u.pathname, method: p.method, auth: p.headers.find(([k]) => k.toLowerCase() === 'authorization')?.[1] ?? '', jar: o.jar }
+    this.seen.push(s)
+    return { status: 200, statusText: 'OK', headers: [], body: '{"ok":true}', binary: false, size: 11, timeMs: 2, ...this.reply(s) }
+  }
+}
+
+const col = newCollection('Shop')
+const legacy = { ...newEnvironment('Legacy'), variables: [kv('baseUrl', 'http://old.test')] }
+const v2 = { ...newEnvironment('V2'), variables: [kv('baseUrl', 'http://new.test')] }
+const req = (name: string, method: RequestDef['method'], url: string, sort: number, extra: Partial<RequestDef> = {}) =>
+  newRequest({ name, method, url, collectionId: col.id, sort, ...extra })
+
+function setup(requests: RequestDef[], c: Partial<Comparison> = {}, extra: Partial<CompareRunConfig> = {}) {
+  const comparison = newComparison('M', { oldEnvId: legacy.id, newEnvId: v2.id, scope: { collectionId: col.id, folderId: null }, ...c })
+  const cfg: CompareRunConfig = { comparison, collections: [col], folders: [], requests, environments: [legacy, v2], globals: [], settings: defaultSettings, allowWrites: comparison.allowWrites, ...extra }
+  return cfg
+}
+const pipelineFor = (t: Transport) => scriptPipeline({ engine: new InlineEngine(), transport: t, sendOptions: () => ({ ...defaultSettings }) })
+
+describe('runComparison', () => {
+  it('runs the same request against two environments; matching responses match', async () => {
+    const t = new Fake()
+    const r = await runComparison(setup([req('Me', 'GET', '{{baseUrl}}/me', 1)]), t, {})
+    expect(t.seen.map((s) => s.host)).toEqual(['old.test', 'new.test'])
+    expect(r.pairs.map((p) => p.state)).toEqual(['matches'])
+    expect(r.error).toBeNull()
+  })
+
+  it('variables chain per side and never cross', async () => {
+    const login = req('Login', 'POST', '{{baseUrl}}/login', 1, { scripts: { pre: '', post: "dx.env.set('token', dx.response.json('t'))" } })
+    const me = req('Me', 'GET', '{{baseUrl}}/me', 2, { headers: [kv('Authorization', 'Bearer {{token}}')] })
+    const t = new Fake((s) => (s.path === '/login' ? { body: JSON.stringify({ t: s.host === 'old.test' ? 'o' : 'n' }) } : {}))
+    const r = await runComparison(setup([login, me], { setup: [login.id] }), t, pipelineFor(t))
+    expect(t.seen.filter((s) => s.path === '/me' && s.host === 'old.test').map((s) => s.auth)).toEqual(['Bearer o'])
+    expect(t.seen.filter((s) => s.path === '/me' && s.host === 'new.test').map((s) => s.auth)).toEqual(['Bearer n'])
+    expect(r.pairs[0]).toMatchObject({ setup: true, state: 'setup-ok', differences: [] })
+    expect(r.pairs[1].state).toBe('matches')
+    expect(r.finalEnvironments.old!.find((v) => v.key === 'token')!.value).toBe('o')
+    expect(r.finalEnvironments.new!.find((v) => v.key === 'token')!.value).toBe('n')
+  })
+
+  it('writes are skipped unless allowed; setup writes run either way', async () => {
+    const login = req('Login', 'POST', '{{baseUrl}}/login', 1)
+    const del = req('Delete', 'DELETE', '{{baseUrl}}/item', 2)
+    const t = new Fake()
+    const r = await runComparison(setup([login, del], { setup: [login.id] }), t, {})
+    expect(r.pairs[1]).toMatchObject({ state: 'skipped', old: { skipped: 'writes' }, new: { skipped: 'writes' } })
+    expect(t.seen.map((s) => s.path)).toEqual(['/login', '/login'])
+    const t2 = new Fake()
+    const r2 = await runComparison(setup([login, del], { setup: [login.id] }, { allowWrites: true }), t2, {})
+    expect(r2.pairs[1].state).toBe('matches')
+    expect(t2.seen.filter((s) => s.method === 'DELETE')).toHaveLength(2)
+    expect(isWrite('get')).toBe(false); expect(isWrite('HEAD')).toBe(false); expect(isWrite('PATCH')).toBe(true)
+  })
+
+  it('an explicit pair with different paths, and its differences', async () => {
+    const v1 = req('User v1', 'GET', '{{baseUrl}}/v1/users/1', 1)
+    const v2r = newRequest({ name: 'Account v2', url: '{{baseUrl}}/v2/accounts/1' })
+    const t = new Fake((s) => ({ body: JSON.stringify(s.path.startsWith('/v1') ? { userId: 1, role: 'admin' } : { accountId: 1, role: 'ADMIN' }) }))
+    const r = await runComparison(setup([v1, v2r], { pairs: [{ id: 'p', old: { kind: 'request', requestId: v1.id }, new: { kind: 'request', requestId: v2r.id } }] }), t, {})
+    expect(t.seen.map((s) => `${s.host}${s.path}`)).toEqual(['old.test/v1/users/1', 'new.test/v2/accounts/1'])
+    expect(r.pairs).toHaveLength(1)
+    expect(r.pairs[0].state).toBe('new')
+    expect(r.pairs[0].differences.map((d) => `${d.kind} ${d.path}`).sort()).toEqual(['changed role', 'renamed userId'])
+  })
+
+  it('accepted differences make a pair expected', async () => {
+    const me = req('Me', 'GET', '{{baseUrl}}/me', 1)
+    const t = new Fake((s) => ({ body: JSON.stringify({ id: s.host === 'old.test' ? 1 : '1' }) }))
+    const c = { rules: [{ id: 'a', pairKey: pairKeyOf(me.id), kind: 'accept' as const, accept: { change: 'type' as const, path: 'id', from: 'number' as const, to: 'string' as const } }] }
+    expect((await runComparison(setup([me], c), t, {})).pairs[0].state).toBe('expected')
+  })
+
+  it("reference payload and example sides don't send; a missing history entry is reported", async () => {
+    const me = req('Me', 'GET', '{{baseUrl}}/me', 1, { examples: [{ id: 'ex', name: 'Saved', status: 200, headers: [], body: '{"ok":true}' }] })
+    const t = new Fake()
+    const pairs = [
+      { id: 'p1', old: { kind: 'request' as const, requestId: me.id }, new: { kind: 'payload' as const, status: 200, headers: [], body: '{"ok":false}' } },
+      { id: 'p2', old: { kind: 'example' as const, requestId: me.id, exampleId: 'ex' }, new: { kind: 'history' as const, historyId: 'h1' } },
+      { id: 'p3', old: { kind: 'example' as const, requestId: me.id, exampleId: 'ex' }, new: { kind: 'history' as const, historyId: 'gone' } },
+    ]
+    const history = [{ id: 'h1', at: 1, request: me, sent: { method: 'GET', url: 'x', headers: [], body: null, unresolved: [] }, response: { status: 200, statusText: 'OK', headers: [], body: '{"ok":true}', binary: false, size: 1, timeMs: 1 }, error: null }] as HistoryEntry[]
+    const r = await runComparison(setup([me], { scope: null, pairs }, { history }), t, {})
+    expect(t.seen.map((s) => s.host)).toEqual(['old.test'])
+    expect(r.pairs.map((p) => p.state)).toEqual(['new', 'matches', 'skipped'])
+    expect(r.pairs[2].new.skipped).toBe('missing')
+  })
+
+  it('a deleted request is skipped', async () => {
+    const t = new Fake()
+    const r = await runComparison(setup([], { scope: null, pairs: [{ id: 'p', old: { kind: 'request', requestId: 'gone' }, new: { kind: 'request', requestId: 'gone' } }] }), t, {})
+    expect(r.pairs[0]).toMatchObject({ state: 'skipped', old: { skipped: 'missing' } })
+    expect(t.seen).toEqual([])
+  })
+
+  it('a deleted environment refuses to run', async () => {
+    const t = new Fake()
+    const r = await runComparison(setup([req('Me', 'GET', '{{baseUrl}}/me', 1)], { newEnvId: 'gone' }), t, {})
+    expect(r.error).toMatch(/environment .* no longer exists/i)
+    expect(r.pairs).toEqual([])
+    expect(t.seen).toEqual([])
+  })
+
+  it('a failing setup marks its side; the other side still runs', async () => {
+    const login = req('Login', 'POST', '{{baseUrl}}/login', 1, { scripts: { pre: '', post: "test('logged in', () => expect(dx.response.status).to.equal(200))" } })
+    const me = req('Me', 'GET', '{{baseUrl}}/me', 2)
+    const t = new Fake((s) => (s.path === '/login' && s.host === 'old.test' ? { status: 500 } : {}))
+    const r = await runComparison(setup([login, me], { setup: [login.id] }), t, pipelineFor(t))
+    expect(r.setupFailed).toEqual({ old: true, new: false })
+    expect(r.pairs[0].state).toBe('setup-failed')
+    expect(r.pairs[1]).toMatchObject({ state: 'skipped', old: { skipped: 'setup-failed' }, new: { skipped: null } })
+    expect(t.seen.filter((s) => s.path === '/me').map((s) => s.host)).toEqual(['new.test'])
+  })
+
+  it('each side uses its own cookie jar, scripts included', async () => {
+    const me = req('Me', 'GET', '{{baseUrl}}/me', 1, { scripts: { pre: "await dx.send('http://side.test/ping')", post: '' } })
+    const t = new Fake()
+    await runComparison(setup([me], {}, { jarFor: (side) => `j-${side}` }), t, pipelineFor(t))
+    expect(t.seen.map((s) => `${s.host}:${s.jar}`)).toEqual(['side.test:j-old', 'old.test:j-old', 'side.test:j-new', 'new.test:j-new'])
+  })
+
+  it('only runs the chosen pair, after setup', async () => {
+    const login = req('Login', 'POST', '{{baseUrl}}/login', 1)
+    const a = req('A', 'GET', '{{baseUrl}}/a', 2), b = req('B', 'GET', '{{baseUrl}}/b', 3)
+    const t = new Fake()
+    const r = await runComparison(setup([login, a, b], { setup: [login.id] }, { only: [pairKeyOf(b.id)] }), t, {})
+    expect(t.seen.map((s) => s.path)).toEqual(['/login', '/login', '/b', '/b'])
+    expect(r.pairs.map((p) => p.name)).toEqual(['Login', 'B'])
+  })
+
+  it('cancel stops between pairs', async () => {
+    const ctrl = new AbortController()
+    const a = req('A', 'GET', '{{baseUrl}}/a', 1), b = req('B', 'GET', '{{baseUrl}}/b', 2)
+    const t = new Fake()
+    const r = await runComparison(setup([a, b]), t, {}, { signal: ctrl.signal, onPair: () => ctrl.abort() })
+    expect(r.stopped).toBe('cancelled')
+    expect(t.seen.map((s) => s.path)).toEqual(['/a', '/a'])
+  })
+
+  it('a request that fails to send is an error for that pair, and the run goes on', async () => {
+    const a = req('A', 'GET', '{{baseUrl}}/a', 1), b = req('B', 'GET', '{{baseUrl}}/b', 2)
+    const t = new Fake()
+    t.send = async function (p: PreparedRequest, o: SendOptions) { if (p.url.endsWith('/a') && p.url.includes('new')) throw new Error('refused'); return Fake.prototype.send.call(this, p, o) }
+    const r = await runComparison(setup([a, b]), t, {})
+    expect(r.pairs.map((p) => p.state)).toEqual(['error', 'matches'])
+    expect(r.pairs[0].new.error).toMatch(/refused/)
+  })
+})

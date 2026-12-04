@@ -28,6 +28,8 @@ export interface RunContext {
   locals?: Map<string, string>
   /** The cookie jar for a request with neither environment nor collection: the one in use when the run started. */
   jar?: string
+  /** A jar of its own for this run, whatever the environment (each side of a comparison); wins over the rest. */
+  sideJar?: string
 }
 
 export interface Execution {
