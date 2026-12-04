@@ -9,8 +9,9 @@ import { Icon, type IconName } from './Icons'
 import { rowMenuItems, useContextMenu } from './ContextMenu'
 import type { ShareTarget } from '../core/share'
 import { InlineName } from './InlineName'
+import { compareWith } from './CompareView'
 
-type Tab = 'collections' | 'flows' | 'history' | 'environments'
+type Tab = 'collections' | 'flows' | 'comparisons' | 'history' | 'environments'
 
 export interface SidebarDialogs {
   ask: (title: string, initial?: string) => Promise<string | null>
@@ -23,11 +24,12 @@ export interface SidebarDialogs {
 
 interface Props { ws: WorkspaceApi; dialogs: SidebarDialogs; onExportCollection: (c: Collection) => void; onExportPostman?: (c: Collection) => void; onShare?: (t: ShareTarget) => void }
 
-type RenameKind = 'request' | 'folder' | 'collection' | 'flow' | 'environment'
+type RenameKind = 'request' | 'folder' | 'collection' | 'flow' | 'comparison' | 'environment'
 
 const SECTIONS: { id: Tab; label: string; icon: IconName }[] = [
   { id: 'collections', label: 'Collections', icon: 'collections' },
   { id: 'flows', label: 'Flows', icon: 'flows' },
+  { id: 'comparisons', label: 'Comparisons', icon: 'compare' },
   { id: 'history', label: 'History', icon: 'history' },
   { id: 'environments', label: 'Environments', icon: 'environments' },
 ]
@@ -199,6 +201,7 @@ export function Sidebar({ ws, dialogs, onExportCollection, onExportPostman, onSh
         ['Move to…', async () => { const to = await pickPlace(`Move “${r.name}”`, r); if (to) await ws.moveRequest(r, to.collectionId, to.folderId) }],
         ...(r.collectionId ? moveItems('request', r.id, r.collectionId, r.folderId ?? null) : []),
         ['Load test…', () => ws.setView({ kind: 'load', requestId: r.id })],
+        ...(r.protocol === 'http' || r.protocol === 'browser' ? [['Compare with…', () => void compareWith(ws, r.id, r.name)] as [string, () => void]] : []),
         ...(canHand(r) ? [['Hand to AI assistant…', () => void handOver(r)] as [string, () => void]] : []),
         ...(onShare && r.protocol === 'http' ? [['Share as HTML…', () => onShare({ kind: 'request', requestId: r.id })] as [string, () => void]] : []),
         ['Select', () => toggleSelect(r.id)],
@@ -372,6 +375,34 @@ export function Sidebar({ ws, dialogs, onExportCollection, onExportPostman, onSh
             </li>
           ))}
           {!ws.flows.length && <li className="muted small pad">A flow wires saved requests together, like log in → keep the token → if admin, list orders → for each order, check it. Make one with + New.</li>}
+        </ul>
+      </>}
+
+      {tab === 'comparisons' && <>
+        <div className="sideTools">
+          <span className="muted small grow">Old and new responses side by side</span>
+          <button type="button" className="btn small" onClick={async () => {
+            const n = await ask('New comparison', 'New comparison')
+            if (!n) return
+            const env = ws.settings.activeEnvId && ws.environments.some((e) => e.id === ws.settings.activeEnvId) ? ws.settings.activeEnvId : null
+            const c = await ws.addComparison({ name: n, oldEnvId: env, newEnvId: env }); ws.setView({ kind: 'compare', id: c.id })
+          }}>+ New</button>
+        </div>
+        <ul className="tree">
+          {ws.comparisons.slice().sort((a, b) => a.name.localeCompare(b.name)).map((c) => (
+            <li key={c.id} className={`row ${ws.view.kind === 'compare' && ws.view.id === c.id ? 'on' : ''}`}>
+              {isRenaming('comparison', c.id) ? nameField(c.id, c.name, (name) => ws.updateComparison({ ...c, name })) : <button type="button" {...rowProps('comparison', c.id)} className="rowMain" onClick={() => ws.setView({ kind: 'compare', id: c.id })}>
+                <span className="rowName">{c.name}</span>
+              </button>}
+              <Menu label={`More for ${c.name}`} items={[
+                ['Rename', () => setRenaming({ kind: 'comparison', id: c.id })],
+                ['Duplicate', async () => { const d = await ws.duplicateComparison(c); ws.setView({ kind: 'compare', id: d.id }) }],
+                ...ws.spaces.filter((x) => x.id !== ws.activeSpaceId).map((x) => [`Move to “${x.name}”`, () => void ws.updateComparison({ ...c, workspaceId: x.id })] as [string, () => void]),
+                ['Delete', async () => { if (await confirm(`Delete comparison “${c.name}”? You can undo this right after.`)) await ws.removeComparison(c.id) }, 'danger'],
+              ]} />
+            </li>
+          ))}
+          {!ws.comparisons.length && <li className="muted small pad">A comparison runs requests against an old and a new API and shows how the responses differ, for migrations and new versions. Start one with Compare with… on a request, or + New.</li>}
         </ul>
       </>}
 

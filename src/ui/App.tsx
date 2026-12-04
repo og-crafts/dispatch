@@ -30,6 +30,7 @@ import { desktopFolders, openCollectionFolder, openSpaceFolder, useFolderSync } 
 import { SchedulesView, useScheduler } from './Schedules'
 import { layeredVars, selectLayer } from '../core/layers'
 import { FlowView } from './FlowView'
+import { CompareView } from './CompareView'
 import { SpacesView } from './SpacesView'
 import { McpPane } from './McpPane'
 import { BrowserPane } from './BrowserPane'
@@ -321,6 +322,7 @@ export function App({ transport, engine, browserLauncher, extras = {} }: { trans
     if (v.kind === 'folder') return ws.folders.find((f) => f.id === v.id)?.name ?? null
     if (v.kind === 'environment') return ws.environments.find((e) => e.id === v.id)?.name ?? null
     if (v.kind === 'flow') return ws.flows.find((x) => x.id === v.id)?.name ?? null
+    if (v.kind === 'compare') return ws.allComparisons.find((x) => x.id === v.id)?.name ?? null
     return pageTitles[v.kind] ?? null
   }
   const viewed = ws.view
@@ -423,6 +425,7 @@ export function App({ transport, engine, browserLauncher, extras = {} }: { trans
           : viewed.kind === 'globals' ? <GlobalsEditor ws={ws} />
           : viewed.kind === 'runner' ? <RunnerView key={`${viewed.collectionId}:${viewed.folderId}`} ws={ws} notify={notify} start={viewed.collectionId ? { collectionId: viewed.collectionId, folderId: viewed.folderId } : null} />
           : viewed.kind === 'flow' ? <FlowView key={viewed.id} ws={ws} flowId={viewed.id} notify={notify} confirm={confirm} />
+          : viewed.kind === 'compare' ? <CompareView key={viewed.id} ws={ws} id={viewed.id} pair={viewed.pair} />
           : viewed.kind === 'spaces' ? <SpacesView ws={ws} ask={ask} confirm={confirm} notify={notify} />
           : viewed.kind === 'schedules' ? <SchedulesView ws={ws} sched={sched} notify={notify} />
           : viewed.kind === 'settings' ? <SettingsView ws={ws} notify={notify} mcpHost={mcpHost} />
