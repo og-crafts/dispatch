@@ -40,6 +40,41 @@ export function exportCollection(w: Workspace, collectionId: string): string {
 export interface ImportResult extends Workspace {
   source: 'dispatch' | 'postman-collection' | 'postman-environment' | 'openapi' | 'har' | 'insomnia' | 'bruno'
   warnings: string[]
+  /** Dispatch backups only: the id each item had in the file, by its new id. Lets an import skip what is already here. */
+  origins?: Record<string, string>
+}
+
+/** Ids of what is already in the workspace an import lands in. */
+export interface Present { collections: Set<string>; environments: Set<string>; flows: Set<string>; requests: Set<string> }
+export interface Skipped { collections: number; environments: number; flows: number; requests: number }
+
+/**
+ * Splits a Dispatch backup into what is new here (`result`) and what is already here (`rest`, matched by the id the
+ * item had in the file). A collection that is here is skipped with its folders and requests. Flows that stay keep
+ * running the requests that are already here. `rest` is complete on its own, to import as copies.
+ */
+export function skipPresent(r: ImportResult, here: Present): { result: ImportResult; rest: ImportResult; skipped: Skipped } {
+  const o = r.origins ?? {}
+  const none: Skipped = { collections: 0, environments: 0, flows: 0, requests: 0 }
+  const empty: ImportResult = { ...r, collections: [], folders: [], requests: [], environments: [], flows: [], globals: [], warnings: [] }
+  if (!r.origins) return { result: r, rest: empty, skipped: none }
+  const isHere = (set: Set<string>, id: string) => !!o[id] && set.has(o[id])
+  const oldCols = new Set(r.collections.filter((c) => isHere(here.collections, c.id)).map((c) => c.id))
+  const oldReq = (x: RequestDef) => (x.collectionId ? oldCols.has(x.collectionId) : isHere(here.requests, x.id))
+  const back = new Map(r.requests.filter(oldReq).map((x) => [x.id, o[x.id]]))
+  const flows = r.flows ?? []
+  const split = <T,>(xs: T[], old: (x: T) => boolean) => [xs.filter((x) => !old(x)), xs.filter(old)] as const
+  const [cols, colsHere] = split(r.collections, (c) => oldCols.has(c.id))
+  const [folders, foldersHere] = split(r.folders, (f) => oldCols.has(f.collectionId))
+  const [reqs, reqsHere] = split(r.requests, oldReq)
+  const [envs, envsHere] = split(r.environments, (e) => isHere(here.environments, e.id))
+  const [newFlows, flowsHere] = split(flows, (f) => isHere(here.flows, f.id))
+  const result: ImportResult = {
+    ...r, collections: cols, folders, requests: reqs, environments: envs,
+    flows: newFlows.map((f) => ({ ...f, nodes: f.nodes.map((n) => (n.type === 'request' && back.has(n.config.requestId) ? { ...n, config: { ...n.config, requestId: back.get(n.config.requestId)! } } : n)) })),
+  }
+  const rest: ImportResult = { ...empty, collections: colsHere, folders: foldersHere, requests: reqsHere, environments: envsHere, flows: flowsHere }
+  return { result, rest, skipped: { collections: colsHere.length, environments: envsHere.length, flows: flowsHere.length, requests: reqsHere.filter((x) => !x.collectionId).length } }
 }
 
 /**
@@ -77,7 +112,8 @@ export function importData(data: any): ImportResult {
 
 function importDispatch(d: any): ImportResult {
   const ids = new Map<string, string>()
-  const fresh = (old: string) => { if (!ids.has(old)) ids.set(old, uid()); return ids.get(old)! }
+  const origins: Record<string, string> = {}
+  const fresh = (old: string) => { if (!ids.has(old)) { const id = uid(); ids.set(old, id); origins[id] = old } return ids.get(old)! }
   const remap = (old: string | null | undefined) => (old ? (ids.get(old) ?? null) : null)
   const now = Date.now()
   const collections: Collection[] = (d.collections ?? []).map((c: Collection) => normalizeCollection({ ...c, id: fresh(c.id), updatedAt: now }))
@@ -92,11 +128,11 @@ function importDispatch(d: any): ImportResult {
   }))
   // Flows keep pointing at the same requests (now with fresh ids).
   const flows: Flow[] = (d.flows ?? []).map((f: Flow) => ({
-    ...f, id: uid(), updatedAt: now,
+    ...f, id: fresh(f.id), updatedAt: now,
     nodes: f.nodes.map((n) => (n.type === 'request' && n.config.requestId ? { ...n, config: { ...n.config, requestId: ids.get(n.config.requestId) ?? n.config.requestId } } : n)),
   }))
-  const environments: Environment[] = (d.environments ?? []).map((e: Environment) => ({ ...e, id: uid(), updatedAt: now }))
-  return { source: 'dispatch', collections, folders, requests, environments, globals: d.globals ?? [], flows, warnings: [] }
+  const environments: Environment[] = (d.environments ?? []).map((e: Environment) => ({ ...e, id: fresh(e.id), updatedAt: now }))
+  return { source: 'dispatch', collections, folders, requests, environments, globals: d.globals ?? [], flows, warnings: [], origins }
 }
 
 const str = (v: unknown) => (v == null ? '' : String(v))
