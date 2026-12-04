@@ -15,6 +15,7 @@ pub mod ai;
 pub mod folder_watch;
 pub mod grpc;
 pub mod mcp_host;
+pub mod neterr;
 pub mod updater;
 
 #[derive(Deserialize)]
@@ -139,9 +140,9 @@ async fn perform(req: SendRequest) -> Result<SendResponse, String> {
         if e.is_timeout() {
             format!("No response after {} seconds.", req.timeout_ms / 1000)
         } else if e.is_connect() {
-            format!("Couldn’t connect: {}", describe(&e))
+            neterr::connect_message(&e, &describe(&e))
         } else {
-            describe(&e)
+            neterr::tidy(&describe(&e))
         }
     })?;
     let ttfb_ms = started.elapsed().as_millis() as u64;
