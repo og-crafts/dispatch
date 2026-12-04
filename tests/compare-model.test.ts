@@ -1,0 +1,98 @@
+import { describe, expect, test } from 'vitest'
+import { acceptFrom, ignoreInstead, newComparison, orphanRules, pairKeyOf, planPairs, secretHits } from '../src/core/compare'
+import { DEFAULT_HEADER_IGNORES, type Classified } from '../src/core/jsonDiff'
+import { newCollection, newFolder, newRequest } from '../src/core/types'
+
+function world() {
+  const col = newCollection('Shop')
+  const f = { ...newFolder(col.id, 'F'), sort: 2 }
+  const a = newRequest({ name: 'A', collectionId: col.id, sort: 1 })
+  const b = newRequest({ name: 'B', collectionId: col.id, folderId: f.id, sort: 1 })
+  const c = newRequest({ name: 'C', collectionId: col.id, sort: 3 })
+  const ws = newRequest({ name: 'Socket', protocol: 'websocket', collectionId: col.id, sort: 4 })
+  const b2 = newRequest({ name: 'B2', collectionId: null })
+  const out = newRequest({ name: 'Out', collectionId: null })
+  return { col, f, a, b, c, ws, b2, out, w: { collections: [col], folders: [f], requests: [a, b, c, ws, b2, out] } }
+}
+
+describe('newComparison', () => {
+  test('starts with the default header ignores for every pair, writes off', () => {
+    const c = newComparison('Migration')
+    expect(c.allowWrites).toBe(false)
+    expect(c.rules.filter((r) => r.kind === 'ignore' && r.pairKey === null).map((r) => (r as { path: string }).path)).toEqual(DEFAULT_HEADER_IGNORES)
+  })
+})
+
+describe('planPairs', () => {
+  test('scope in collection order, explicit pair replaces the implicit one, setup marked', () => {
+    const { col, a, b, c: third, b2, w } = world()
+    const c = newComparison('M', { scope: { collectionId: col.id, folderId: null }, pairs: [{ id: 'p1', old: { kind: 'request', requestId: b.id }, new: { kind: 'request', requestId: b2.id } }], setup: [a.id] })
+    const plan = planPairs(c, w)
+    expect(plan.map((x) => x.key)).toEqual([pairKeyOf(a.id), 'p1', pairKeyOf(third.id)])
+    expect(plan.map((x) => x.name)).toEqual(['A', 'B', 'C'])
+    expect(plan[0]).toMatchObject({ setup: true, explicit: false, old: { kind: 'request', requestId: a.id }, new: { kind: 'request', requestId: a.id } })
+    expect(plan[1]).toMatchObject({ setup: false, explicit: true, new: { kind: 'request', requestId: b2.id } })
+    expect(plan[1].path).toBe('Shop / F')
+  })
+  test('explicit pairs outside scope are appended; null scope gives only explicit pairs', () => {
+    const { col, f, b, out, b2, w } = world()
+    const pair = { id: 'p2', old: { kind: 'request' as const, requestId: out.id }, new: { kind: 'request' as const, requestId: b2.id } }
+    expect(planPairs(newComparison('M', { scope: { collectionId: col.id, folderId: f.id }, pairs: [pair] }), w).map((x) => x.key)).toEqual([pairKeyOf(b.id), 'p2'])
+    expect(planPairs(newComparison('M', { pairs: [pair] }), w).map((x) => x.key)).toEqual(['p2'])
+  })
+  test('skips non-HTTP protocols', () => {
+    const { col, w } = world()
+    expect(planPairs(newComparison('M', { scope: { collectionId: col.id, folderId: null } }), w).map((x) => x.name)).not.toContain('Socket')
+  })
+  test('a pair side that is not a request is named after the other side', () => {
+    const { a, w } = world()
+    const c = newComparison('M', { pairs: [{ id: 'p', old: { kind: 'request', requestId: a.id }, new: { kind: 'payload', status: 200, headers: [], body: '{}' } }] })
+    expect(planPairs(c, w)[0].name).toBe('A')
+  })
+})
+
+test('orphanRules: rules of a pair that no longer exists', () => {
+  const { col, a, w } = world()
+  const c = newComparison('M', { scope: { collectionId: col.id, folderId: null } })
+  c.rules.push({ id: 'gone', pairKey: 'req:gone', kind: 'ignore', path: 'x' }, { id: 'here', pairKey: pairKeyOf(a.id), kind: 'ignore', path: 'y' })
+  expect(orphanRules(c, planPairs(c, w)).map((r) => r.id)).toEqual(['gone'])
+})
+
+describe('secrets', () => {
+  const JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJlLXZhbHVl'
+  test('secretHits finds secret-named payload fields and tokens in accepted values', () => {
+    const c = newComparison('M', { pairs: [{ id: 'p', old: { kind: 'request', requestId: 'r' }, new: { kind: 'payload', status: 200, headers: [], body: '{"user":{"apiKey":"k1"},"n":1}' } }] })
+    expect(secretHits(c)).toEqual([{ where: 'payload', pairKey: 'p', path: 'user.apiKey' }])
+    c.rules.push({ id: 'a', pairKey: 'p', kind: 'accept', accept: { change: 'changed', path: 'session', from: 'x', to: JWT } })
+    expect(secretHits(c).map((h) => `${h.where}:${h.path}`)).toEqual(['payload:user.apiKey', 'accepted:session'])
+    const plain = newComparison('M', { pairs: [{ id: 'p', old: { kind: 'request', requestId: 'r' }, new: { kind: 'payload', status: 200, headers: [], body: '{"n":1}' } }] })
+    expect(secretHits(plain)).toEqual([])
+  })
+  test('ignoreInstead removes the value and adds an ignore rule', () => {
+    const c = newComparison('M', { pairs: [{ id: 'p', old: { kind: 'request', requestId: 'r' }, new: { kind: 'payload', status: 200, headers: [], body: '{"user":{"apiKey":"k1"},"n":1}' } }] })
+    const after = ignoreInstead(c, secretHits(c)[0])
+    expect(secretHits(after)).toEqual([])
+    expect(JSON.stringify(after.pairs)).not.toContain('k1')
+    expect(after.rules).toContainEqual(expect.objectContaining({ kind: 'ignore', path: 'user.apiKey', pairKey: 'p' }))
+    expect(c.pairs[0].new).toMatchObject({ body: expect.stringContaining('k1') }) // the original is untouched
+  })
+  test('ignoreInstead on an accepted value drops that rule', () => {
+    const c = newComparison('M')
+    c.rules.push({ id: 'a', pairKey: 'p', kind: 'accept', accept: { change: 'changed', path: 'session', from: 'x', to: JWT } })
+    const after = ignoreInstead(c, secretHits(c)[0])
+    expect(after.rules.find((r) => r.id === 'a')).toBeUndefined()
+    expect(after.rules).toContainEqual(expect.objectContaining({ kind: 'ignore', path: 'session', pairKey: 'p' }))
+  })
+})
+
+describe('acceptFrom', () => {
+  const row = (d: Partial<Classified>): Classified => ({ path: 'x', kind: 'changed', state: 'new', ...d })
+  test('builds the rule the row needs', () => {
+    expect(acceptFrom(row({ path: 'roles[0]', old: 'admin', new: 'ADMIN' }), 'p')).toMatchObject({ pairKey: 'p', kind: 'accept', accept: { change: 'changed', path: 'roles[0]', from: 'admin', to: 'ADMIN' } })
+    expect(acceptFrom(row({ path: 'roles[0]', old: 'admin', new: 'ADMIN' }), 'p', 'items')).toMatchObject({ accept: { change: 'changed', path: 'roles[*]', any: true } })
+    expect(acceptFrom(row({ kind: 'type', path: 'id', old: 42, new: '42' }), null)).toMatchObject({ pairKey: null, accept: { change: 'type', path: 'id', from: 'number', to: 'string' } })
+    expect(acceptFrom(row({ kind: 'renamed', path: 'userId', to: 'accountId', old: 1, new: 1 }), 'p')).toMatchObject({ accept: { change: 'renamed', path: 'userId', to: 'accountId' } })
+    expect(acceptFrom(row({ kind: 'removed', path: 'items[id=4].zip' }), 'p', 'items')).toMatchObject({ accept: { change: 'removed', path: 'items[*].zip' } })
+    expect(acceptFrom(row({ kind: 'body', path: '$body' }), 'p')).toMatchObject({ accept: { change: 'changed', path: '$body', any: true } })
+  })
+})
