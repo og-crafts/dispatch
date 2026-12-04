@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { BLOCKS, type Flow, type FlowNode, type FlowNodeType, type FlowRun, type FlowStep, type NodeStatus, PORTS, checkFlow, newNode } from '../core/flows'
+import { BLOCKS, type Flow, type FlowNode, type FlowNodeType, type FlowRun, type FlowStep, type NodeStatus, PORTS, blockNames, checkFlow, newNode, requestOptionLabel } from '../core/flows'
 import { uid } from '../core/types'
 import { formatMs } from '../core/format'
 import type { WorkspaceApi } from './useWorkspace'
@@ -68,6 +68,7 @@ export function FlowView({ ws, flowId, notify, confirm }: { ws: WorkspaceApi; fl
 
   const problems = useMemo(() => (flow ? checkFlow(flow, ws.requests) : []), [flow, ws.requests])
   const node = selected?.kind === 'node' ? flow?.nodes.find((n) => n.id === selected.id) : undefined
+  const names = blockNames(flow?.nodes ?? [])
   const edge = selected?.kind === 'edge' ? flow?.edges.find((e) => e.id === selected.id) : undefined
 
   const setNode = (id: string, patch: Partial<FlowNode>) => change((f) => ({ ...f, nodes: f.nodes.map((n) => (n.id === id ? { ...n, ...patch } : n)) }))
@@ -259,7 +260,7 @@ export function FlowView({ ws, flowId, notify, confirm }: { ws: WorkspaceApi; fl
               <label className="field"><span>Request</span>
                 <select aria-label="Request" value={node.config.requestId ?? ''} onChange={(e) => { const r = ws.requests.find((x) => x.id === e.target.value); change((f) => ({ ...f, nodes: f.nodes.map((x) => (x.id === node.id ? { ...x, label: r && (x.label === 'Request' || ws.requests.some((q) => q.name === x.label)) ? r.name : x.label, config: { ...x.config, requestId: e.target.value } } : x)) })) }}>
                   <option value="">Pick a saved request…</option>
-                  {reqOptions.map((g) => <optgroup key={g.c.id} label={g.c.name}>{g.rs.map((r) => <option key={r.id} value={r.id}>{r.protocol === 'browser' ? 'Browser login: ' : ''}{r.name}</option>)}</optgroup>)}
+                  {reqOptions.map((g) => <optgroup key={g.c.id} label={g.c.name}>{g.rs.map((r) => <option key={r.id} value={r.id}>{requestOptionLabel(r)}</option>)}</optgroup>)}
                 </select>
               </label>
             )}
@@ -302,7 +303,7 @@ export function FlowView({ ws, flowId, notify, confirm }: { ws: WorkspaceApi; fl
                   <label key={p} className="field"><span>{`On “${p}”`}</span>
                     <select aria-label={`On “${p}”`} value={cur?.to ?? ''} onChange={(e) => connect(node.id, p, e.target.value || null)}>
                       <option value="">Nothing (stop)</option>
-                      {flow.nodes.filter((x) => x.id !== node.id && x.type !== 'start').map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+                      {flow.nodes.filter((x) => x.id !== node.id && x.type !== 'start').map((x) => <option key={x.id} value={x.id}>{names.get(x.id)}</option>)}
                     </select>
                   </label>
                 )
