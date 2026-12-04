@@ -4,10 +4,11 @@ import { MCP_SUGGESTIONS, type McpSignIn, expiring, findSignIn, refreshSignIn, s
 import * as db from '../core/db'
 import { shellWords } from '../core/curl'
 import { interpolate } from '../core/vars'
-import { scopeFor } from '../core/prepare'
+import { effectiveAuth, scopeFor } from '../core/prepare'
 import { prepareContext, sendOptions } from '../core/runtime'
-import type { RequestDef } from '../core/types'
+import type { AuthKind, RequestDef } from '../core/types'
 import { KVTable } from './KVTable'
+import { AuthEditor, inheritedAuthHint } from './AuthEditor'
 import { CodeArea } from './CodeArea'
 import type { WorkspaceApi } from './useWorkspace'
 
@@ -19,6 +20,10 @@ const approved = new Set<string>()
 /** MCP sign-ins (all environments), loaded once and kept in step with the vault. */
 let signIns: McpSignIn[] | null = null
 const loadSignIns = async () => (signIns ??= await db.getMcpSignIns())
+/** Auth kinds an MCP connection applies (it sends the prepared headers; it doesn't sign requests). */
+const MCP_AUTH: AuthKind[] = ['inherit', 'none', 'basic', 'bearer', 'apikey']
+const serverUrlOf = (transport: string, url: string) => (transport === 'http' && /^https?:\/\//i.test(url) ? url : '')
+
 async function saveSignIn(s: McpSignIn | null, remove?: { envId: string | null; serverUrl: string }) {
   const list = (await loadSignIns()).filter((x) => !(x.envId === (s ?? remove)!.envId && x.serverUrl === (s ?? remove)!.serverUrl))
   signIns = s ? [...list, s] : list
@@ -35,17 +40,30 @@ export function McpPane({ ws, notify, confirm, ask }: { ws: WorkspaceApi; notify
   const conn = conns.get(d.id)
   useEffect(() => { if (!conn) return; conn.listeners.add(tick); return () => { conn.listeners.delete(tick) } }, [conn])
   const [busy, setBusy] = useState(false)
-  const [tab, setTab] = useState<'tools' | 'resources' | 'prompts' | 'log'>('tools')
-  const [result, setResult] = useState<any>(null)
+  type Tab = 'tools' | 'resources' | 'prompts' | 'log'
+  const [tab, setTab] = useState<Tab>('tools')
+  /** The last result of each tab: one tab's answer never shows under another. */
+  const [results, setResults] = useState<Partial<Record<Tab, any>>>({})
+  const result = results[tab] ?? null
+  const setResult = (v: any, on: Tab = tab) => setResults((r) => ({ ...r, [on]: v }))
   const [promptArgs, setPromptArgs] = useState<Record<string, string>>({})
   const fill = (t: string) => interpolate(t, scopeFor(prepareContext(ws.runContext(d), d)))
   const desktop = ws.transport.unrestricted
   const envId = ws.environment?.id ?? null
   const [mine, setMine] = useState<McpSignIn | undefined>(undefined)
-  /** The server's 401, when it wants a sign-in. */
-  const [needSignIn, setNeedSignIn] = useState<{ www: string | null } | null>(null)
+  /** The request's own credentials: its auth (set here or inherited) or an Authorization header. */
+  const ownAuth = effectiveAuth(d, ws.collection, ws.chain)
+  const inheritedFrom = d.auth.kind === 'inherit' && ownAuth ? (ws.chain.find((f) => f.auth.kind !== 'inherit')?.name ?? ws.collection?.name) : undefined
+  const sendsAuthorization = ws.prepared.headers.some(([k]) => k.toLowerCase() === 'authorization')
+  /** The server's 401: whether the request carried credentials of its own (a token it refused). */
+  const [needSignIn, setNeedSignIn] = useState<{ www: string | null; refused: boolean } | null>(null)
+  // A verdict about other credentials, another server or environment is stale.
+  const credKey = JSON.stringify([d.auth, d.headers, ownAuth])
+  useEffect(() => { setNeedSignIn(null) }, [credKey, serverUrlOf(m.transport, ws.prepared.url), ws.environment?.id])
+  /** The request's headers and auth, for servers that take a fixed token. Opens by itself after a 401, and when it sends a token. */
+  const [authOpen, setAuthOpen] = useState(() => d.headers.some((h) => h.enabled && h.key.trim()) || !!ownAuth)
   const [signingIn, setSigningIn] = useState(false)
-  const serverUrl = m.transport === 'http' && /^https?:\/\//i.test(ws.prepared.url) ? ws.prepared.url : ''
+  const serverUrl = serverUrlOf(m.transport, ws.prepared.url)
   useEffect(() => { let live = true; void loadSignIns().then((l) => { if (live) setMine(serverUrl ? findSignIn(l, envId, serverUrl) : undefined) }); return () => { live = false } }, [serverUrl, envId])
   const sendOpts = () => sendOptions(d, ws.settings)
   /** Bumped by Sign out, so a refresh still in flight can't save the sign-in again (#15). */
@@ -106,7 +124,7 @@ export function McpPane({ ws, notify, confirm, ask }: { ws: WorkspaceApi; notify
   }
 
   const connect = async () => {
-    setBusy(true); setResult(null)
+    setBusy(true); setResults({})
     try {
       await conns.get(d.id)?.client.close().catch(() => {})
       conns.delete(d.id)
@@ -148,14 +166,20 @@ export function McpPane({ ws, notify, confirm, ask }: { ws: WorkspaceApi; notify
       setNeedSignIn(null)
       notify(`Connected to ${c.client.serverInfo.name ?? 'the server'}: ${c.tools.length} tools, ${c.resources.length} resources, ${c.prompts.length} prompts.`)
     } catch (e) {
-      if (e instanceof McpAuthError) { conns.delete(d.id); tick(); setNeedSignIn({ www: e.wwwAuthenticate }) }
-      notify(e instanceof Error ? e.message : String(e))
+      if (e instanceof McpAuthError) {
+        conns.delete(d.id); tick(); setAuthOpen(true)
+        const refused = !!ownAuth || sendsAuthorization
+        setNeedSignIn({ www: e.wwwAuthenticate, refused })
+        // Not the server's text: it could echo the token back.
+        notify(refused ? 'The server refused the token (401).' : 'The server needs you to sign in (401).')
+      } else notify(e instanceof Error ? e.message : String(e))
     } finally { setBusy(false) }
   }
   const disconnect = async () => { await conn?.client.close().catch(() => {}); conns.delete(d.id); tick() }
   const run = async (what: () => Promise<unknown>) => {
+    const on = tab // the answer belongs to the tab that asked, even if another is open by the time it comes
     setBusy(true)
-    try { setResult(await what()) } catch (e) { setResult({ error: e instanceof Error ? e.message : String(e) }) } finally { setBusy(false) }
+    try { setResult(await what(), on) } catch (e) { setResult({ error: e instanceof Error ? e.message : String(e) }, on) } finally { setBusy(false) }
   }
   const tool = conn?.tools.find((t) => t.name === m.tool)
 
@@ -187,15 +211,27 @@ export function McpPane({ ws, notify, confirm, ask }: { ws: WorkspaceApi; notify
             <span className="goodText">Signed in{ws.environment ? ` for ${ws.environment.name}` : ''}</span>
             <span className="muted">{mine.expiresAt ? (mine.expiresAt > Date.now() ? `token valid for ${ago(mine.expiresAt - Date.now())}` : `token ran out${mine.refreshToken ? '; renews on use' : ''}`) : `since ${ago(Date.now() - mine.signedInAt)} ago`}</span>
             <button type="button" className="btn small" onClick={() => void signOut()}>Sign out</button>
-          </> : <span className="muted">Headers and auth come from the request (switch the protocol to HTTP to edit them).</span>}
+          </> : null}
         </div>
         {needSignIn && !mine && (
           <div className="infoLine small" role="status">
-            This server needs you to sign in{ws.environment ? ` (kept for the ${ws.environment.name} environment)` : ''}.{' '}
-            {desktop ? <button type="button" className="btn small primary" disabled={signingIn} onClick={() => void doSignIn()}>{signingIn ? 'Waiting for the browser…' : 'Sign in'}</button>
-              : <>Signing in needs the desktop app; here, paste a token in the request’s Auth tab.</>}
+            {needSignIn.refused
+              ? <>The server refused the token {inheritedFrom ? `inherited from “${inheritedFrom}”` : 'from Headers and auth'} (401). Check it under Headers and auth
+                {desktop ? (sendsAuthorization ? ', or set Auth to No auth (and remove any Authorization header) to sign in with your account instead' : ', or sign in with your account') : ''}.{' '}</>
+              : <>This server needs you to sign in{ws.environment ? ` (kept for the ${ws.environment.name} environment)` : ''}.{' '}</>}
+            {/* A sign-in is useless while the request sends its own Authorization header: that header wins. */}
+            {desktop ? !sendsAuthorization && <button type="button" className="btn small primary" disabled={signingIn} onClick={() => void doSignIn()}>{signingIn ? 'Waiting for the browser…' : 'Sign in'}</button>
+              : !needSignIn.refused && <>Signing in needs the desktop app.</>}
+            {!needSignIn.refused && <> If it uses a fixed token, put it under Headers and auth below.</>}
           </div>
         )}
+        <details className="small" open={authOpen} onToggle={(e) => setAuthOpen((e.target as HTMLDetailsElement).open)}>
+          <summary>Headers and auth</summary>
+          <AuthEditor auth={d.auth} allowInherit only={MCP_AUTH} onChange={(auth) => ws.setDraft((x) => ({ ...x, auth }))} inheritedHint={inheritedAuthHint(d, ws.collection, ws.chain)} />
+          <KVTable label="Headers" keyPlaceholder="Header" rows={d.headers} onChange={(headers) => ws.setDraft((x) => ({ ...x, headers }))} />
+          {!MCP_AUTH.includes(d.auth.kind) && <p className="muted">{d.auth.kind === 'oauth2' ? 'For OAuth, use Sign in above: OAuth 2.0 settings here aren’t used for MCP.' : 'This kind of auth isn’t applied to MCP connections. Pick another.'}</p>}
+          {mine && <p className="muted">While you are signed in, an Authorization header or token here is sent instead of the sign-in.</p>}
+        </details>
       </>}
       {m.transport === 'stdio' && (
         <details className="small"><summary>Environment variables and working folder</summary>
