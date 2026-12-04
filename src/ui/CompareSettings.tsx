@@ -1,0 +1,100 @@
+import { useState } from 'react'
+import { orphanRules, type Comparison, type PlannedPair } from '../core/compare'
+import type { Rule } from '../core/jsonDiff'
+import type { WorkspaceApi } from './useWorkspace'
+
+const val = (v: unknown) => { const s = JSON.stringify(v); return s.length > 40 ? `${s.slice(0, 39)}…` : s }
+
+/** A rule in words, for the rules list. */
+export function ruleText(r: Rule): string {
+  if (r.kind === 'ignore') return `Ignore ${r.path}`
+  if (r.kind === 'arrayKey') return `Match items of ${r.path} by ${r.key}`
+  const a = r.accept
+  switch (a.change) {
+    case 'removed': case 'added': return `Accept ${a.path} ${a.change}`
+    case 'type': return `Accept ${a.path} as ${a.to} instead of ${a.from}`
+    case 'renamed': return `Accept ${a.path} renamed to ${a.to}`
+    case 'changed': return 'any' in a ? `Accept any value at ${a.path}` : `Accept ${a.path}: ${val(a.from)} → ${val(a.to)}`
+  }
+}
+
+const envName = (ws: WorkspaceApi, id: string | null) => (id ? ws.allEnvironments.find((e) => e.id === id)?.name ?? 'a deleted environment' : 'No environment')
+
+/** The line shown wherever writes are on: what they can do, and where. */
+export function writesWarning(ws: WorkspaceApi, c: Comparison): string {
+  const a = envName(ws, c.oldEnvId), b = envName(ws, c.newEnvId)
+  return `POST, PUT, PATCH and DELETE will create, change or delete data on ${a === b ? a : `${a} and on ${b}`}.`
+}
+
+/** One side's environment; an environment that's gone stays shown until another is picked. */
+export function EnvSelect({ ws, c, which, onChange }: { ws: WorkspaceApi; c: Comparison; which: 'old' | 'new'; onChange?: () => void }) {
+  const id = which === 'old' ? c.oldEnvId : c.newEnvId
+  const gone = !!id && !ws.environments.some((e) => e.id === id)
+  return (
+    <select aria-label={`${which === 'old' ? 'Old' : 'New'} environment`} value={id ?? ''} onChange={(e) => { void ws.updateComparison({ ...c, [which === 'old' ? 'oldEnvId' : 'newEnvId']: e.target.value || null }); onChange?.() }}>
+      <option value="">No environment</option>
+      {gone && <option value={id!}>(deleted environment)</option>}
+      {ws.environments.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
+    </select>
+  )
+}
+
+/** Name, environments, scope, writes and every rule; folded unless there is nothing to compare yet. */
+export function CompareSettings({ ws, c, plan, envs }: { ws: WorkspaceApi; c: Comparison; plan: PlannedPair[]; envs: boolean }) {
+  const [name, setName] = useState(c.name)
+  const save = (next: Comparison) => void ws.updateComparison(next)
+  const orphans = orphanRules(c, plan)
+  const live = c.rules.filter((r) => !orphans.includes(r))
+  const pairName = (key: string | null) => (key === null ? 'all pairs' : plan.find((p) => p.key === key)?.name ?? key)
+  const folders = c.scope ? ws.folders.filter((f) => f.collectionId === c.scope!.collectionId) : []
+  const drop = (ids: string[]) => save({ ...c, rules: c.rules.filter((r) => !ids.includes(r.id)) })
+  return (
+    <details className="compareSettings" open={!plan.length || undefined}>
+      <summary>Settings</summary>
+      <div className="compareSettingsBody">
+        <label className="field">Name
+          <input aria-label="Comparison name" value={name} onChange={(e) => setName(e.target.value)} onBlur={() => { const n = name.trim(); if (n && n !== c.name) save({ ...c, name: n }); else setName(c.name) }} />
+        </label>
+        {envs && <div className="compareEnvs">
+          <label className="field">Old environment <EnvSelect ws={ws} c={c} which="old" /></label>
+          <label className="field">New environment <EnvSelect ws={ws} c={c} which="new" /></label>
+        </div>}
+        <div className="compareEnvs">
+          <label className="field">Requests to compare
+            <select aria-label="Scope" value={c.scope?.collectionId ?? ''} onChange={(e) => save({ ...c, scope: e.target.value ? { collectionId: e.target.value, folderId: null } : null })}>
+              <option value="">Only the pairs listed</option>
+              {ws.collections.map((x) => <option key={x.id} value={x.id}>Every request in {x.name}</option>)}
+            </select>
+          </label>
+          {c.scope && !!folders.length && <label className="field">Folder
+            <select aria-label="Folder" value={c.scope.folderId ?? ''} onChange={(e) => save({ ...c, scope: { collectionId: c.scope!.collectionId, folderId: e.target.value || null } })}>
+              <option value="">Whole collection</option>
+              {folders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+            </select>
+          </label>}
+        </div>
+        <label className="check">
+          <input type="checkbox" checked={c.allowWrites} onChange={(e) => save({ ...c, allowWrites: e.target.checked })} />
+          Also run POST, PUT, PATCH and DELETE
+        </label>
+        {c.allowWrites ? <p className="compareNotice small">{writesWarning(ws, c)}</p>
+          : <p className="muted small">Off: pairs that would write are listed as skipped. Setup requests always run.</p>}
+        <h3 className="small">Rules</h3>
+        {live.length ? (
+          <ul className="compareRules" aria-label="Rules">
+            {live.map((r) => <li key={r.id}><span className="mono small grow">{ruleText(r)}</span><span className="muted small">{pairName(r.pairKey)}</span>
+              <button type="button" className="btn small ghost" onClick={() => drop([r.id])}>Delete</button></li>)}
+          </ul>
+        ) : <p className="muted small">None yet. Accept or Ignore a difference to add one.</p>}
+        {!!orphans.length && <>
+          <p className="muted small">These rules belong to pairs that are no longer in this comparison.{' '}
+            {orphans.length > 1 && <button type="button" className="btn small ghost" onClick={() => drop(orphans.map((r) => r.id))}>Delete all</button>}</p>
+          <ul className="compareRules" aria-label="Rules for pairs that are gone">
+            {orphans.map((r) => <li key={r.id}><span className="mono small grow">{ruleText(r)}</span>
+              <button type="button" className="btn small ghost" onClick={() => drop([r.id])}>Delete</button></li>)}
+          </ul>
+        </>}
+      </div>
+    </details>
+  )
+}

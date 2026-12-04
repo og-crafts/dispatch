@@ -1143,3 +1143,16 @@ body.resizingRows { cursor: row-resize; user-select: none; -webkit-user-select: 
 .comparePane .paneLine.add { background: var(--good-soft); }
 .comparePane .paneLine.sel { box-shadow: inset 3px 0 var(--primary); }
 @media (max-width: 800px) { .comparePanes { grid-template-columns: 1fr; } }
+.compareReport { display: flex; flex-direction: column; gap: 8px; }
+.compareReport .compareList tbody[aria-label="Setup"] th { text-align: left; font-weight: 600; padding: 8px 8px 4px; }
+.compareReport .compareList tr.matches td:first-child { box-shadow: inset 3px 0 var(--good); }
+.compareReport .compareList tr.ignored { color: var(--faint); }
+.pill.matches { background: var(--good-soft); color: var(--good); }
+.compareSettings { border: 1px solid var(--outline); border-radius: var(--radius); background: var(--surface); }
+.compareSettings > summary { cursor: pointer; padding: 8px 12px; font-weight: 500; }
+.compareSettingsBody { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px; }
+.compareSettingsBody h3 { margin: 8px 0 0; font-weight: 600; }
+.compareEnvs { display: flex; flex-wrap: wrap; gap: 12px; }
+.compareEnvs .field { display: flex; flex-direction: column; gap: 4px; min-width: 200px; }
+.compareRules { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.compareRules li { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--outline); }

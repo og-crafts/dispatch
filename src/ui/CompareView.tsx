@@ -1,9 +1,11 @@
 import { useMemo, useRef, useState } from 'react'
 import { acceptFrom, ignoreInstead, planPairs, secretHits, type Comparison, type ExplicitPair, type PlannedPair, type Side } from '../core/compare'
-import { isWrite, type PairResult } from '../core/compareRun'
+import { isWrite, reclassifyPair, type PairResult } from '../core/compareRun'
 import { classify, diffPayloads, rulesFor, type Classified, type Json } from '../core/jsonDiff'
 import { uid } from '../core/types'
 import { ComparePanes } from './ComparePanes'
+import { CompareReport, type ReportRun } from './CompareReport'
+import { CompareSettings, EnvSelect } from './CompareSettings'
 import type { WorkspaceApi } from './useWorkspace'
 
 const closeMenu = (e: React.MouseEvent) => { (e.currentTarget.closest('details') as HTMLDetailsElement | null)?.removeAttribute('open') }
@@ -48,8 +50,8 @@ function SidePicker({ ws, label, side, onChange }: { ws: WorkspaceApi; label: st
 }
 
 /** One pair: its two sides, the differences (new first, expected and ignored folded) and the payloads below. */
-export function PairView({ ws, comparison: c, pair, onBack }: { ws: WorkspaceApi; comparison: Comparison; pair: PlannedPair; onBack?: () => void }) {
-  const [result, setResult] = useState<PairResult | null>(null)
+export function PairView({ ws, comparison: c, pair, onBack, initial, onResult }: { ws: WorkspaceApi; comparison: Comparison; pair: PlannedPair; onBack?: () => void; initial?: PairResult; onResult?: (r: PairResult) => void }) {
+  const [result, setResult] = useState<PairResult | null>(initial ?? null)
   const [running, setRunning] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [sel, setSel] = useState(0)
@@ -62,24 +64,14 @@ export function PairView({ ws, comparison: c, pair, onBack }: { ws: WorkspaceApi
     void save({ ...c, pairs })
     setResult(null)
   }
-  const envPick = (which: 'old' | 'new') => {
-    const id = which === 'old' ? c.oldEnvId : c.newEnvId
-    const gone = !!id && !ws.environments.some((e) => e.id === id)
-    return (
-      <select aria-label={`${which === 'old' ? 'Old' : 'New'} environment`} value={id ?? ''} onChange={(e) => { void save({ ...c, [which === 'old' ? 'oldEnvId' : 'newEnvId']: e.target.value || null }); setResult(null) }}>
-        <option value="">No environment</option>
-        {gone && <option value={id!}>(deleted environment)</option>}
-        {ws.environments.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
-      </select>
-    )
-  }
-
   const run = async () => {
     setRunning(true); setError(null)
     try {
       const r = await ws.runComparisonNow(c, { only: [pair.key], allowWrites: c.allowWrites }, () => {})
       if (r.error) setError(r.error)
-      setResult(r.pairs.find((p) => p.key === pair.key) ?? null); setSel(0)
+      const mine = r.pairs.find((p) => p.key === pair.key) ?? null
+      setResult(mine); setSel(0)
+      if (mine) onResult?.(mine)
     } finally { setRunning(false) }
   }
 
@@ -122,12 +114,12 @@ export function PairView({ ws, comparison: c, pair, onBack }: { ws: WorkspaceApi
         <div className="compareCol">
           <span className="compareTag">Old</span>
           {editable ? <SidePicker ws={ws} label="Old side" side={pair.old} onChange={(s) => setSide('old', s)} /> : <span className="rowName">{pair.name}</span>}
-          {envPick('old')}
+          <EnvSelect ws={ws} c={c} which="old" onChange={() => setResult(null)} />
         </div>
         <div className="compareCol">
           <span className="compareTag">New</span>
           {editable ? <SidePicker ws={ws} label="New side" side={pair.new} onChange={(s) => setSide('new', s)} /> : <span className="rowName">{pair.name}</span>}
-          {envPick('new')}
+          <EnvSelect ws={ws} c={c} which="new" onChange={() => setResult(null)} />
         </div>
         <button type="button" className="btn primary" disabled={running || !ready} onClick={() => void run()}>{running ? 'Comparing…' : 'Compare'}</button>
       </div>
@@ -198,14 +190,34 @@ export function PairView({ ws, comparison: c, pair, onBack }: { ws: WorkspaceApi
 /** The comparison page: one pair, or (with a scope or several pairs) the report and a pair opened from it. */
 export function CompareView({ ws, id, pair }: { ws: WorkspaceApi; id: string; pair?: string }) {
   const c = ws.allComparisons.find((x) => x.id === id)
+  // The last run's results stay while pairs are opened and closed; rated again as rules change.
+  const [results, setResults] = useState<Map<string, PairResult> | null>(null)
+  const [run, setRun] = useState<ReportRun>({ running: false, error: null, setupFailed: { old: false, new: false }, durationMs: null, stopped: false })
+  const stop = useRef<AbortController | null>(null)
+  const rated = useMemo(() => (results && c ? new Map([...results].map(([k, r]) => [k, reclassifyPair(r, c.rules)])) : results), [results, c])
   if (!c) return <p className="muted pad">This comparison no longer exists.</p>
   const plan = planPairs(c, { collections: ws.allCollections, folders: ws.folders, requests: ws.requests })
-  const open = (pair && plan.find((p) => p.key === pair)) || (!c.scope && plan.length === 1 ? plan[0] : undefined)
+  const report = !!c.scope || plan.length > 1
+  const open = (pair && plan.find((p) => p.key === pair)) || (!report && plan.length === 1 ? plan[0] : undefined)
+  const keep = (r: PairResult) => setResults((m) => new Map(m ?? []).set(r.key, r))
+  const runAll = async () => {
+    const ac = new AbortController(); stop.current = ac
+    setResults(new Map()); setRun({ running: true, error: null, setupFailed: { old: false, new: false }, durationMs: null, stopped: false })
+    try {
+      const r = await ws.runComparisonNow(c, { allowWrites: c.allowWrites }, keep, ac.signal)
+      setRun({ running: false, error: r.error, setupFailed: r.setupFailed, durationMs: r.durationMs, stopped: r.stopped === 'cancelled' })
+    } catch (e) {
+      setRun((x) => ({ ...x, running: false, error: e instanceof Error ? e.message : String(e) }))
+    }
+  }
+  const toReport = () => ws.setView({ kind: 'compare', id: c.id })
   return (
     <section className="compareView" aria-label={`Comparison ${c.name}`}>
       <h2 className="compareTitle">{c.name}</h2>
-      {open ? <PairView key={open.key} ws={ws} comparison={c} pair={open} onBack={pair ? () => ws.setView({ kind: 'compare', id: c.id }) : undefined} />
-        : <p className="muted small">{plan.length ? 'Pick a pair to compare.' : 'Nothing to compare yet. Use “Compare with…” on a request, or pick a collection in this comparison’s settings.'}</p>}
+      {open ? <PairView key={open.key} ws={ws} comparison={c} pair={open} initial={rated?.get(open.key)} onResult={keep} onBack={report ? toReport : undefined} />
+        : report ? <CompareReport ws={ws} comparison={c} plan={plan} results={rated} run={run} onRun={() => void runAll()} onStop={() => stop.current?.abort()} onOpen={(key) => ws.setView({ kind: 'compare', id: c.id, pair: key })} />
+          : <p className="muted small">Nothing to compare yet. Use “Compare with…” on a request, or pick a collection in the settings below.</p>}
+      <CompareSettings key={c.id} ws={ws} c={c} plan={plan} envs={!open} />
     </section>
   )
 }

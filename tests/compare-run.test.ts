@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { newComparison, pairKeyOf, type Comparison } from '../src/core/compare'
-import { isWrite, runComparison, type CompareRunConfig } from '../src/core/compareRun'
+import { isWrite, reclassifyPair, runComparison, type CompareRunConfig, type PairResult } from '../src/core/compareRun'
 import { InlineEngine, scriptPipeline } from '../src/core/scriptPipeline'
 import { CookieTransport, type SendOptions, type Transport } from '../src/core/transport'
 import { CookieJars } from '../src/core/cookies'
@@ -238,5 +238,23 @@ describe('runComparison', () => {
       expect(two.startEnvironments.old).toEqual(legacy.variables)
       expect(two.startEnvironments.new).toEqual(v2.variables)
     })
+  })
+})
+
+describe('reclassifyPair', () => {
+  const side = (body: string) => ({ payload: { status: 200, headers: [], body }, timeMs: 1, error: null, skipped: null, tests: [], url: '', method: 'GET' })
+  const base: PairResult = { key: 'p', name: 'P', path: '', setup: false, explicit: true, old: side('{"a":1,"b":1}'), new: side('{"a":2,"b":1}'), differences: [], truncated: 0, notes: [], state: 'matches' }
+  it('rates a saved result again under the rules as they are now, without sending', () => {
+    expect(reclassifyPair(base, []).state).toBe('new')
+    const accepted = reclassifyPair(base, [{ id: 'r', pairKey: 'p', kind: 'accept', accept: { change: 'changed', path: 'a', from: 1, to: 2 } }])
+    expect([accepted.state, accepted.differences.map((d) => d.state)]).toEqual(['expected', ['expected']])
+    expect(reclassifyPair(base, [{ id: 'r', pairKey: 'other', kind: 'ignore', path: 'a' }]).state).toBe('new') // another pair's rule
+    expect(reclassifyPair(base, [{ id: 'r', pairKey: null, kind: 'ignore', path: 'a' }]).state).toBe('matches')
+  })
+  it('leaves setup, skipped and failed pairs as they were', () => {
+    const skipped: PairResult = { ...base, old: { ...side(''), payload: null, skipped: 'writes' }, state: 'skipped' }
+    expect(reclassifyPair(skipped, [])).toBe(skipped)
+    const setup: PairResult = { ...base, setup: true, state: 'setup-ok' }
+    expect(reclassifyPair(setup, [])).toBe(setup)
   })
 })
