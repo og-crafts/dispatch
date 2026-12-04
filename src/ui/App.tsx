@@ -17,7 +17,7 @@ import { Sidebar } from './Sidebar'
 import { RequestPane } from './RequestPane'
 import { ResponsePane } from './ResponsePane'
 import { CollectionEditor, EnvironmentEditor, FolderEditor, GlobalsEditor } from './Editors'
-import { exportCollection, exportWorkspace, importFileAsync, type ImportResult } from '../core/backup'
+import { exportCollection, exportWorkspace, importFileAsync, skipPresent, type ImportResult } from '../core/backup'
 import { nameFromUrl } from '../core/curl'
 import { withScheme } from '../core/url'
 import type { Transport } from '../core/transport'
@@ -269,11 +269,22 @@ export function App({ transport, engine, browserLauncher, extras = {} }: { trans
       let r: ImportResult | null = null
       for (const imp of extras.importers ?? []) { r = imp(text, file.name); if (r) break }
       r ??= await importFileAsync(text)
-      await ws.importWorkspace(r)
+      // A backup brought back skips what you already have (matched by the ids in the file); copies stay one click away.
+      const ids = (xs: { id: string }[]) => new Set(xs.map((x) => x.id))
+      const { result, rest, skipped } = skipPresent(r, { collections: ids(ws.allCollections), environments: ids(ws.allEnvironments), flows: ids(ws.allFlows), requests: ids(ws.requests) })
+      await ws.importWorkspace(result)
       const n = (x: number, w: string) => x && `${x} ${w}${x > 1 ? 's' : ''}`
-      const what = [n(r.collections.length, 'collection'), n(r.folders.length, 'folder'), n(r.requests.length, 'request'), n(r.environments.length, 'environment'), n(r.flows?.length ?? 0, 'flow')].filter(Boolean).join(', ')
+      const list = (xs: (string | 0)[]) => { const a = xs.filter(Boolean) as string[]; return a.length > 1 ? `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}` : a.join('') }
+      const counts = (w: ImportResult) => ([n(w.collections.length, 'collection'), n(w.folders.length, 'folder'), n(w.requests.length, 'request'), n(w.environments.length, 'environment'), n(w.flows?.length ?? 0, 'flow')].filter(Boolean).join(', '))
+      const what = counts(result)
+      const gone = list([n(skipped.collections, 'collection'), n(skipped.requests, 'request'), n(skipped.environments, 'environment'), n(skipped.flows, 'flow')])
       track('imported', { format: r.source })
-      notify(`Imported ${what || 'nothing'}.${r.warnings.length ? ` ${r.warnings.length} note${r.warnings.length > 1 ? 's' : ''}: ${r.warnings.slice(0, 3).join(' ')}${r.warnings.length > 3 ? ' …' : ''}` : ''}`)
+      const notes = r.warnings.length ? ` ${r.warnings.length} note${r.warnings.length > 1 ? 's' : ''}: ${r.warnings.slice(0, 3).join(' ')}${r.warnings.length > 3 ? ' …' : ''}` : ''
+      if (!gone) notify(`Imported ${what || 'nothing'}.${notes}`)
+      else notify(`${what ? `Imported ${what}. Skipped` : 'Nothing new: skipped'} ${gone} you already have.${notes}`, {
+        label: 'Import copies',
+        run: () => { void ws.importWorkspace(rest).then(() => notify(`Imported copies: ${counts(rest)}.`)) },
+      })
     } catch (e) {
       notify(e instanceof Error ? e.message : String(e))
     }
