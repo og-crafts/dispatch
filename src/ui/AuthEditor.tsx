@@ -20,6 +20,8 @@ interface Props {
   onChange: (a: Auth) => void
   allowInherit: boolean
   inheritedHint?: string
+  /** Limits the choice (e.g. what an MCP connection applies). A saved kind outside it stays listed so it can be changed. */
+  only?: AuthKind[]
   /** OAuth 2: fetches a token with the current settings. */
   onGetToken?: () => void
   gettingToken?: boolean
@@ -33,8 +35,8 @@ function Field({ label, value, onChange, secret, placeholder, mono = true }: { l
   )
 }
 
-export function AuthEditor({ auth, onChange, allowInherit, inheritedHint, onGetToken, gettingToken }: Props) {
-  const kinds = (Object.keys(LABELS) as AuthKind[]).filter((k) => allowInherit || k !== 'inherit')
+export function AuthEditor({ auth, onChange, allowInherit, inheritedHint, onGetToken, gettingToken, only }: Props) {
+  const kinds = (Object.keys(LABELS) as AuthKind[]).filter((k) => (allowInherit || k !== 'inherit') && (!only || only.includes(k) || k === auth.kind))
   const set = (patch: Partial<Auth>) => onChange({ ...auth, ...patch })
   const f = (label: string, key: keyof Auth, extra: { secret?: boolean; placeholder?: string } = {}) =>
     <Field label={label} value={String(auth[key] ?? '')} onChange={(v) => set({ [key]: v } as Partial<Auth>)} {...extra} />

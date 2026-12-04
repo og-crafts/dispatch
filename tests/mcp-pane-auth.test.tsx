@@ -2,13 +2,15 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { App } from '../src/ui/App'
-import { resetForTests } from '../src/core/db'
+import * as db from '../src/core/db'
+import { newCollection, newRequest } from '../src/core/types'
 import type { HttpResponse, PreparedRequest } from '../src/core/types'
 import type { SendOptions, Transport } from '../src/core/transport'
 
 /** An MCP server over Streamable HTTP that only takes "Bearer good", and offers no OAuth sign-in. */
 class TokenServer implements Transport {
-  readonly label = 'fake'; readonly unrestricted = false
+  readonly label = 'fake'
+  constructor(readonly unrestricted = false) {}
   auths: (string | undefined)[] = []
   async send(p: PreparedRequest, _o: SendOptions): Promise<HttpResponse> {
     const auth = p.headers.find(([k]) => k.toLowerCase() === 'authorization')?.[1]
@@ -24,7 +26,7 @@ class TokenServer implements Transport {
   }
 }
 
-beforeEach(async () => { await resetForTests() })
+beforeEach(async () => { await db.resetForTests() })
 afterEach(() => cleanup())
 
 async function mcpRequest(t: Transport) {
@@ -75,5 +77,47 @@ describe('an MCP server with a fixed token', () => {
     fireEvent.change(within(box).getByLabelText('Headers Value 1'), { target: { value: 'Bearer good' } })
     await act(async () => { fireEvent.click(within(pane).getByRole('button', { name: 'Connect' })) })
     await within(pane).findByText('Token server')
+  }, 20_000)
+
+  it('on the desktop, a refused token says how to sign in instead, without offering a sign-in that would send it again', async () => {
+    const t = new TokenServer(true)
+    const pane = await mcpRequest(t)
+    const box = within(pane).getByText('Headers and auth').closest('details')!
+    fireEvent.change(within(box).getByLabelText('Auth type'), { target: { value: 'bearer' } })
+    fireEvent.change(within(box).getByLabelText('Token'), { target: { value: 'stale' } })
+    await act(async () => { fireEvent.click(within(pane).getByRole('button', { name: 'Connect' })) })
+    const status = await within(pane).findByRole('status')
+    expect(status.textContent).toMatch(/refused the token from Headers and auth/)
+    expect(status.textContent).toMatch(/No auth.*sign in/)
+    expect(within(status).queryByRole('button', { name: 'Sign in' })).toBeNull()
+    // The toast doesn't echo what the server answered (it could reflect the token).
+    expect(screen.queryByText(/missing or wrong token/)).toBeNull()
+    // Changing the token clears the old verdict.
+    fireEvent.change(within(box).getByLabelText('Token'), { target: { value: 'other' } })
+    expect(within(pane).queryByRole('status')).toBeNull()
+  }, 20_000)
+
+  it('shows and names a token inherited from the collection', async () => {
+    const shop = { ...newCollection('Shop'), auth: { ...newCollection('x').auth, kind: 'bearer' as const, token: 'stale' } }
+    await db.putCollection(shop)
+    await db.putRequest(newRequest({ name: 'Tools', url: 'https://mcp.test/mcp', protocol: 'mcp', collectionId: shop.id }))
+    const t = new TokenServer()
+    render(<App transport={t} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Tools/ }, { timeout: 5000 }))
+    const pane = await screen.findByRole('region', { name: 'MCP' })
+    const box = within(pane).getByText('Headers and auth').closest('details')!
+    expect(box.open).toBe(true) // an inherited token is sent, so it isn't hidden
+    expect(box.textContent).toMatch(/Uses Shop’s auth/)
+    await act(async () => { fireEvent.click(within(pane).getByRole('button', { name: 'Connect' })) })
+    const status = await within(pane).findByRole('status')
+    expect(t.auths.at(-1)).toBe('Bearer stale')
+    expect(status.textContent).toMatch(/refused the token inherited from “Shop”/)
+  }, 20_000)
+
+  it('offers only the auth types an MCP connection applies', async () => {
+    const pane = await mcpRequest(new TokenServer())
+    const box = within(pane).getByText('Headers and auth').closest('details')!
+    const kinds = [...(within(box).getByLabelText('Auth type') as HTMLSelectElement).options].map((o) => o.value)
+    expect(kinds).toEqual(['inherit', 'none', 'basic', 'bearer', 'apikey'])
   }, 20_000)
 })
