@@ -5,8 +5,11 @@
  * variables and (through `jarFor`) cookie jar, so a token the old side logs in with never reaches the new side.
  * Setup requests run first on each side, any method; other writes run only when allowed.
  */
-import { planPairs, type Comparison, type PlannedPair, type Side } from './compare'
-import { classify, diffPayloads, rulesFor, type Classified, type Payload, type Rule } from './jsonDiff'
+import { looksSecret, planPairs, type Comparison, type PlannedPair, type Side } from './compare'
+import { classify, diffPayloads, parsePath, rulesFor, type Classified, type DiffResult, type Json, type Payload, type Rule } from './jsonDiff'
+import { Redactor } from './mcpLogs'
+import { HIDDEN } from './mcpWorkspace'
+import { isSecretName } from './share'
 import { execute, isWriteMethod, sendOptions, type Pipeline, type RunContext } from './runtime'
 import type { Transport } from './transport'
 import { uid, type Collection, type Environment, type Folder, type HistoryEntry, type KV, type RequestDef, type Settings, type TestResult } from './types'
@@ -78,11 +81,25 @@ export function pairState(r: Pick<PairResult, 'old' | 'new' | 'differences' | 's
   return 'matches'
 }
 
+/** The raw diff of two payloads, kept per payload pair and list keys: a rule change re-runs only `classify`
+ * (parsing and diffing a large payload again on every Accept would freeze the screen). */
+const diffs = new WeakMap<Payload, WeakMap<Payload, { keys: string; d: DiffResult }>>()
+function cachedDiff(oldP: Payload, newP: Payload, keys: Record<string, string>): DiffResult {
+  const sig = JSON.stringify(Object.entries(keys).sort())
+  let inner = diffs.get(oldP)
+  if (!inner) diffs.set(oldP, (inner = new WeakMap()))
+  const hit = inner.get(newP)
+  if (hit && hit.keys === sig) return hit.d
+  const d = diffPayloads(oldP, newP, keys)
+  inner.set(newP, { keys: sig, d })
+  return d
+}
+
 /** Diffs a pair's two payloads under the rules that apply to it. */
 function diffPair(oldP: Payload, newP: Payload, all: Rule[], key: string) {
   const rules = rulesFor(all, key)
   const keys = Object.fromEntries(rules.flatMap((x) => (x.kind === 'arrayKey' ? [[x.path, x.key] as const] : [])))
-  const d = diffPayloads(oldP, newP, keys)
+  const d = cachedDiff(oldP, newP, keys)
   return { differences: classify(d, oldP, newP, rules), truncated: d.truncated, notes: d.notes }
 }
 
@@ -215,42 +232,78 @@ export function pairStateText(r: PairResult): string {
   }
 }
 
+/** What reports leave out: values that look like secrets, and these known secret values wherever they appear (the
+ * CLI passes every secret variable's value). */
+export interface ReportOptions { known?: Iterable<string> }
+
+type Scrub = { value: (path: string, v: Json | undefined) => Json | undefined; text: (s: string) => string }
+
+/** Hides secrets in a difference's values: secret-named fields and headers (cookies, tokens) whole, token patterns
+ * and known values inside strings. */
+function scrubber(o: ReportOptions = {}): Scrub {
+  const red = new Redactor(o.known ?? [])
+  const leaf = (key: string | null, x: Json): Json => (looksSecret(key, x) ? HIDDEN : typeof x === 'string' ? red.text(x) : x)
+  return {
+    text: (t) => red.text(t),
+    value: (path, v) => {
+      if (v === undefined || v === null) return v
+      const last = parsePath(path).filter((x): x is string => typeof x === 'string').at(-1) ?? null
+      if (typeof v !== 'object') return leaf(last, v)
+      if (last && isSecretName(last)) return HIDDEN // a whole object under a secret name (credentials, session)
+      return JSON.parse(JSON.stringify(v, (k, x: Json) => (x !== null && typeof x === 'object' ? x : leaf(k || last, x)))) as Json
+    },
+  }
+}
+
+/** Text (an error, a URL) with token patterns and known secret values hidden. */
+export const scrubText = (s: string, o?: ReportOptions): string => scrubber(o).text(s)
+
 const cut = (v: unknown) => { const s = v === undefined ? '(missing)' : JSON.stringify(v); return s.length > 80 ? `${s.slice(0, 79)}…` : s }
 
-/** One difference as a line: `path: old → new`, values cut to 80 characters. */
-export function differenceLine(d: Classified): string {
+function lineWith(d: Classified, x: Scrub): string {
+  const v = (y: Json | undefined) => cut(x.value(d.path, y))
   switch (d.kind) {
     case 'renamed': return `${d.path} → ${d.to} (renamed)`
     case 'body': return `${d.path}: the bodies differ`
-    case 'added': return `${d.path}: (missing) → ${cut(d.new)}`
-    case 'removed': return `${d.path}: ${cut(d.old)} → (missing)`
-    default: return `${d.path}: ${cut(d.old)} → ${cut(d.new)}`
+    case 'added': return `${d.path}: (missing) → ${v(d.new)}`
+    case 'removed': return `${d.path}: ${v(d.old)} → (missing)`
+    default: return `${d.path}: ${v(d.old)} → ${v(d.new)}`
   }
+}
+
+/** One difference as a line: `path: old → new`, values cut to 80 characters and secrets hidden. */
+export function differenceLine(d: Classified, o?: ReportOptions): string {
+  return lineWith(d, scrubber(o))
 }
 
 /** Why a pair's sides failed, for reports. */
 const errorText = (r: PairResult) => [r.old.error && `old: ${r.old.error}`, r.new.error && `new: ${r.new.error}`].filter(Boolean).join('; ') || 'no response'
 
-/** A JSON report without payloads (they can be large and may hold secrets). */
-export function compareToJson(r: CompareRunResult, name: string): string {
-  const side = (s: SideResult) => ({ method: s.method, url: s.url, status: s.payload?.status ?? null, timeMs: s.timeMs, error: s.error, skipped: s.skipped, tests: s.tests })
+/** A JSON report without payloads (they can be large and may hold secrets). Ignored differences carry no values
+ * (that is where cookies and session tokens end up); the others have secrets hidden. */
+export function compareToJson(r: CompareRunResult, name: string, o?: ReportOptions): string {
+  const x = scrubber(o)
+  const side = (s: SideResult) => ({ method: s.method, url: x.text(s.url), status: s.payload?.status ?? null, timeMs: s.timeMs, error: s.error && x.text(s.error), skipped: s.skipped,
+    tests: s.tests.map((t) => ({ ...t, error: t.error && x.text(t.error) })) })
+  const diff = ({ lines: _l, old, new: nw, ...d }: Classified) => (d.state === 'ignored' ? d : { ...d, ...(old !== undefined && { old: x.value(d.path, old) }), ...(nw !== undefined && { new: x.value(d.path, nw) }) })
   return JSON.stringify({
     name, durationMs: r.durationMs, stopped: r.stopped, error: r.error, setupFailed: r.setupFailed,
     pairs: r.pairs.map((p) => ({ key: p.key, name: p.name, path: p.path, setup: p.setup, explicit: p.explicit, state: p.state, summary: pairStateText(p), old: side(p.old), new: side(p.new),
-      differences: p.differences.map(({ lines: _l, ...d }) => d), truncated: p.truncated, notes: p.notes })),
+      differences: p.differences.map(diff), truncated: p.truncated, notes: p.notes })),
   }, null, 2)
 }
 
 const xml = (s: string) => s.replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' })[c]!)
 
 /** JUnit: one test case per pair; new differences and failed setup are failures, errors are errors. */
-export function compareToJUnit(r: CompareRunResult, name: string): string {
+export function compareToJUnit(r: CompareRunResult, name: string, o?: ReportOptions): string {
+  const x = scrubber(o)
   const cases = r.pairs.map((p) => {
     const time = (((p.old.timeMs ?? 0) + (p.new.timeMs ?? 0)) / 1000).toFixed(3)
     const fresh = p.differences.filter((d) => d.state === 'new')
-    const inner = p.state === 'new' ? `<failure message="${fresh.length} new difference${fresh.length === 1 ? '' : 's'}">${xml(fresh.map(differenceLine).join('\n'))}</failure>`
+    const inner = p.state === 'new' ? `<failure message="${fresh.length} new difference${fresh.length === 1 ? '' : 's'}">${xml(fresh.map((d) => lineWith(d, x)).join('\n'))}</failure>`
       : p.state === 'setup-failed' ? `<failure message="setup failed">${xml(pairStateText(p))}</failure>`
-        : p.state === 'error' ? `<error message="${xml(errorText(p))}"/>`
+        : p.state === 'error' ? `<error message="${xml(x.text(errorText(p)))}"/>`
           : p.state === 'skipped' ? `<skipped message="${xml(SKIPPED[(p.old.skipped ?? p.new.skipped)!])}"/>` : ''
     return `    <testcase name="${xml(p.setup ? `Setup: ${p.name}` : p.name)}" classname="${xml(p.path || name)}" time="${time}">${inner}</testcase>`
   })

@@ -62,38 +62,48 @@ type Tok =
   | { t: 'key'; v: string } | { t: 'idx'; v: number } | { t: 'item'; key: string; value: string }
   | { t: 'star' } | { t: 'anyItem' } | { t: 'globstar' }
 
-/** Splits a path or pattern into tokens. `$` alone is the root (no tokens); `$status`, `$headers`, `$body` are keys. */
-function tokens(p: string): Tok[] {
+/** Splits a path or pattern into tokens. `$` alone is the root (no tokens); `$status`, `$headers`, `$body` are keys.
+ * Never throws: a path that can't be read (a rule from a hand-edited file) still gives tokens, and `bad` (when
+ * given) is set so callers can refuse it. */
+function tokens(p: string, bad?: { bad: boolean }): Tok[] {
   const out: Tok[] = []
   if (p === '$') return out
+  const fail = () => { if (bad) bad.bad = true }
+  if (!p) fail()
   let i = 0
   const readQuoted = (): string => {
     let j = i + 1
     while (j < p.length && p[j] !== '"') j += p[j] === '\\' ? 2 : 1
-    const s = JSON.parse(p.slice(i, j + 1)) as string
+    const raw = p.slice(i, j + 1)
     i = j + 1
-    return s
+    if (j >= p.length) { fail(); return raw }
+    try { return JSON.parse(raw) as string } catch { fail(); return raw }
   }
+  const closeBracket = () => { if (p[i] !== ']') fail(); i++ }
   while (i < p.length) {
     const c = p[i]
-    if (c === '.') { i++; continue }
+    if (c === '.') { if (i === 0 || p[i + 1] === '.' || i === p.length - 1) fail(); i++; continue }
     if (c === '[') {
       i++
-      if (p[i] === '"') { out.push({ t: 'key', v: readQuoted() }); i++; continue } // past ]
+      if (p[i] === '"') { out.push({ t: 'key', v: readQuoted() }); closeBracket(); continue }
       if (p[i] === '*' && p[i + 1] === ']') { out.push({ t: 'anyItem' }); i += 2; continue }
       const close = p.indexOf(']', i)
+      if (close < 0) fail()
       const eq = p.indexOf('=', i)
       if (eq >= 0 && eq < (close < 0 ? p.length : close)) {
         const key = p.slice(i, eq)
+        if (!key) fail()
         i = eq + 1
         let value: string
         if (p[i] === '"') value = readQuoted()
         else { const e = p.indexOf(']', i); value = p.slice(i, e < 0 ? p.length : e); i = e < 0 ? p.length : e }
-        out.push({ t: 'item', key, value }); i++ // past ]
+        out.push({ t: 'item', key, value }); closeBracket()
         continue
       }
       const end = close < 0 ? p.length : close
-      out.push({ t: 'idx', v: Number(p.slice(i, end)) }); i = end + 1
+      const n = p.slice(i, end)
+      if (!/^\d+$/.test(n)) fail()
+      out.push({ t: 'idx', v: Number(n) }); i = end + 1
       continue
     }
     let j = i
@@ -103,6 +113,13 @@ function tokens(p: string): Tok[] {
     i = j
   }
   return out
+}
+
+/** Whether a path or pattern can be read (rules typed by hand are checked with this before they are saved). */
+export function isValidPath(p: string): boolean {
+  const bad = { bad: false }
+  tokens(p, bad)
+  return !bad.bad
 }
 
 export function parsePath(p: string): Segment[] {

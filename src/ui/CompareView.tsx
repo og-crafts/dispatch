@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { acceptFrom, ignoreInstead, planPairs, secretHits, type Comparison, type ExplicitPair, type PlannedPair, type Side } from '../core/compare'
 import { isWrite, reclassifyPair, type PairResult } from '../core/compareRun'
-import { classify, diffPayloads, rulesFor, type Classified, type Json } from '../core/jsonDiff'
+import type { Classified, Json } from '../core/jsonDiff'
 import { uid } from '../core/types'
 import { ComparePanes } from './ComparePanes'
 import { CompareReport, type ReportRun } from './CompareReport'
@@ -78,16 +78,18 @@ export function PairView({ ws, comparison: c, pair, onBack, initial, onResult }:
   // Classified again whenever the rules change, without sending again.
   const rows = useMemo(() => {
     if (!result?.old.payload || !result.new.payload) return []
-    const rules = rulesFor(c.rules, pair.key)
-    const keys = Object.fromEntries(rules.flatMap((x) => (x.kind === 'arrayKey' ? [[x.path, x.key] as const] : [])))
-    return classify(diffPayloads(result.old.payload, result.new.payload, keys), result.old.payload, result.new.payload, rules)
-  }, [result, c.rules, pair.key])
+    return reclassifyPair({ ...result, setup: false }, c.rules).differences // the diff is cached: only the rules re-run
+  }, [result, c.rules])
+  const marked = useMemo(() => ({
+    old: rows.filter((d) => d.state === 'new' && d.kind !== 'added').map((d) => d.path),
+    new: rows.filter((d) => d.state === 'new' && d.kind !== 'removed').map((d) => d.to ?? d.path),
+  }), [rows])
   const fresh = rows.filter((d) => d.state === 'new')
   const quiet = rows.filter((d) => d.state !== 'new')
   const shown = showQuiet ? [...fresh, ...quiet] : fresh
   const at = Math.max(0, Math.min(sel, shown.length - 1)) // the list shrinks as rows are accepted
   const current = shown[at]
-  const hits = secretHits(c).filter((h) => h.pairKey === pair.key)
+  const hits = secretHits(c).filter((h) => h.pairKey === pair.key || h.pairKey === null) // "…for all endpoints" too
 
   const accept = (d: Classified, everywhere = false, items = false) => void save({ ...c, rules: [...c.rules, acceptFrom(d, everywhere ? null : pair.key, items ? 'items' : undefined)] })
   const ignore = (d: Classified, everywhere = false) => void save({ ...c, rules: [...c.rules, { id: uid(), pairKey: everywhere ? null : pair.key, kind: 'ignore', path: d.path }] })
@@ -179,8 +181,7 @@ export function PairView({ ws, comparison: c, pair, onBack, initial, onResult }:
           </table>
         )}
         <ComparePanes oldBody={result.old.payload.body} newBody={result.new.payload.body}
-          oldMarked={rows.filter((d) => d.state === 'new' && d.kind !== 'added').map((d) => d.path)}
-          newMarked={rows.filter((d) => d.state === 'new' && d.kind !== 'removed').map((d) => d.to ?? d.path)}
+          oldMarked={marked.old} newMarked={marked.new}
           selected={{ old: current && current.kind !== 'added' ? current.path : null, new: current && current.kind !== 'removed' ? current.to ?? current.path : null }} />
       </>}
     </div>
@@ -194,7 +195,7 @@ export function CompareView({ ws, id, pair }: { ws: WorkspaceApi; id: string; pa
   const [results, setResults] = useState<Map<string, PairResult> | null>(null)
   const [run, setRun] = useState<ReportRun>({ running: false, error: null, setupFailed: { old: false, new: false }, durationMs: null, stopped: false })
   const stop = useRef<AbortController | null>(null)
-  const rated = useMemo(() => (results && c ? new Map([...results].map(([k, r]) => [k, reclassifyPair(r, c.rules)])) : results), [results, c])
+  const rated = useMemo(() => (results && c ? new Map([...results].map(([k, r]) => [k, reclassifyPair(r, c.rules)])) : results), [results, c?.rules])
   if (!c) return <p className="muted pad">This comparison no longer exists.</p>
   const plan = planPairs(c, { collections: ws.allCollections, folders: ws.folders, requests: ws.requests })
   const report = !!c.scope || plan.length > 1

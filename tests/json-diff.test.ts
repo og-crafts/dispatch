@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { classify, diffPayloads, formatPath, MAX_DIFFERENCES, matchPath, parsePath, rulesFor, type Rule, type Segment } from '../src/core/jsonDiff'
+import { classify, diffPayloads, formatPath, isValidPath, MAX_DIFFERENCES, matchPath, parsePath, rulesFor, type Rule, type Segment } from '../src/core/jsonDiff'
 
 const p = (body: unknown, status = 200, headers: [string, string][] = []) => ({ status, headers, body: typeof body === 'string' ? body : JSON.stringify(body) })
 const kinds = (a: any, b: any, keys?: Record<string, string>) => diffPayloads(p(a), p(b), keys).differences.map((d) => `${d.kind} ${d.path}`)
@@ -103,4 +103,14 @@ test('matchPath', () => {
   expect(matchPath('items[*].v', 'items.v')).toBe(false)
   expect(matchPath('$headers.date', '$headers.date')).toBe(true)
   expect(matchPath('t', 't.u')).toBe(false)
+})
+
+test('a malformed path never throws, and isValidPath says which paths can be read', () => {
+  const pay = (body: string) => ({ status: 200, headers: [] as [string, string][], body })
+  expect(matchPath('["data.items', 'x')).toBe(false)
+  expect(() => diffPayloads(pay('{"data":{"items":[{"id":1}]}}'), pay('{"data":{"items":[{"id":2}]}}'), { '["data.items': 'id' })).not.toThrow()
+  const r = diffPayloads(pay('{"a":1}'), pay('{"a":2}'))
+  expect(() => classify(r, pay(''), pay(''), [{ id: 'x', pairKey: null, kind: 'ignore', path: '["a' }])).not.toThrow()
+  expect(['items', 'items[id=1].x', '$headers.date', '["a.b"]', 'roles[*]', '**.id', '$'].map(isValidPath)).toEqual([true, true, true, true, true, true, true])
+  expect(['', '["a', 'items[', 'a[x]', 'a..b'].map(isValidPath)).toEqual([false, false, false, false, false])
 })

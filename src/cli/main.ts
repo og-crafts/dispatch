@@ -17,9 +17,10 @@ import { runLoad, samplesCsv, verdict } from '../core/load'
 import { InlineEngine, scriptPipeline } from '../core/scriptPipeline'
 import { CookieTransport, FetchTransport } from '../core/transport'
 import { CookieJar } from '../core/cookies'
-import { compareToJUnit, compareToJson, differenceLine, pairStateText, runComparison } from '../core/compareRun'
+import { compareToJUnit, compareToJson, differenceLine, pairStateText, runComparison, scrubText } from '../core/compareRun'
+import { isSecretName } from '../core/share'
 import { authPipeline } from '../core/auth'
-import { browserHook } from '../core/browserPipeline'
+import { browserHook, browserJar } from '../core/browserPipeline'
 import { nodeLauncher } from '../node/browserLauncher'
 import type { Compile } from '../core/scripts'
 import { type Environment, type KV, type Settings, defaultSettings, kv } from '../core/types'
@@ -301,7 +302,7 @@ async function main(argv: string[]): Promise<number> {
   const keyed = (k?: string) => { let j = jars.get(k ?? ''); if (!j) jars.set(k ?? '', (j = new CookieJar())); return j }
   const transport = new CookieTransport(new FetchTransport(), isCompare ? keyed : new CookieJar())
   const scripts = opts['no-scripts'] ? {} : scriptPipeline({ engine: new InlineEngine(compileInVm), transport, sendOptions: () => ({ timeoutMs: settings.timeoutMs, followRedirects: true, insecureTls: settings.insecureTls }) })
-  const pipeline = { ...authPipeline(scripts, transport), browser: browserHook(nodeLauncher, () => transport.jar()) }
+  const pipeline = { ...authPipeline(scripts, transport), browser: browserHook(nodeLauncher, browserJar(transport)) }
   if (isMcp) {
     // Stdout is the protocol channel from here on.
     console.error(`dispatch-run ${VERSION}: serving ${ws.collections[0]?.name ?? file} over MCP (stdio)`)
@@ -320,21 +321,24 @@ async function main(argv: string[]): Promise<number> {
     const environments = overrides.length ? ws.environments.map((e) => ({ ...e, variables: [...e.variables.filter((v) => !overrides.some((o) => o.key === v.key)), ...overrides] })) : ws.environments
     const envName = (id: string | null) => (id ? ws.environments.find((e) => e.id === id)?.name ?? '(deleted environment)' : 'no environment')
     const allowWrites = !!opts['allow-writes']
+    // Secret values (filled from DISPATCH_SECRET_*) never reach the console or the reports.
+    const known = [...environments.flatMap((e) => e.variables), ...ws.collections.flatMap((c) => c.variables ?? []), ...globals].filter((v) => v.secret || isSecretName(v.key)).map((v) => v.value).filter(Boolean)
+    const ro = { known }
     console.log(bold(`Comparison: ${cmp.name}`), dim(`old: ${envName(cmp.oldEnvId)}, new: ${envName(cmp.newEnvId)}`))
     if (allowWrites) console.log(yellow(`POST, PUT, PATCH and DELETE will create, change or delete data on ${envName(cmp.oldEnvId)}${cmp.oldEnvId === cmp.newEnvId ? '' : ` and on ${envName(cmp.newEnvId)}`}.`))
     const r = await runComparison({ comparison: cmp, collections: ws.collections, folders: ws.folders, requests: ws.requests, environments, globals, settings, allowWrites }, transport, pipeline, {
       onPair: (p) => {
         const mark = p.state === 'matches' || p.state === 'expected' || p.state === 'setup-ok' ? green('✓') : p.state === 'skipped' ? dim('·') : red('✗')
         console.log(`${mark} ${p.setup ? 'Setup: ' : ''}${p.name} ${dim(p.path)}  ${p.state === 'new' || p.state === 'error' || p.state === 'setup-failed' ? red(pairStateText(p)) : pairStateText(p)}`)
-        for (const s of ['old', 'new'] as const) if (p[s].error) console.log(red(`    ${s}: ${p[s].error}`))
-        for (const d of p.differences.filter((x) => x.state === 'new')) console.log(`  ${differenceLine(d)}`)
+        for (const s of ['old', 'new'] as const) if (p[s].error) console.log(red(`    ${s}: ${scrubText(p[s].error!, ro)}`))
+        for (const d of p.differences.filter((x) => x.state === 'new')) console.log(`  ${differenceLine(d, ro)}`)
         if (p.truncated) console.log(dim(`  and ${p.truncated} more`))
       },
     })
-    if (r.error) console.log(red(r.error))
+    if (r.error) console.log(red(scrubText(r.error, ro)))
     for (const s of ['old', 'new'] as const) if (r.setupFailed[s]) console.log(red(`Setup failed on the ${s} side, so its pairs were not sent.`))
-    if (one(opts, 'json')) writeFileSync(one(opts, 'json')!, compareToJson(r, cmp.name))
-    if (one(opts, 'junit')) writeFileSync(one(opts, 'junit')!, compareToJUnit(r, cmp.name))
+    if (one(opts, 'json')) writeFileSync(one(opts, 'json')!, compareToJson(r, cmp.name, ro))
+    if (one(opts, 'junit')) writeFileSync(one(opts, 'junit')!, compareToJUnit(r, cmp.name, ro))
     const count = (s: string) => r.pairs.filter((p) => p.state === s).length
     const bad = !!r.error || r.pairs.some((p) => p.state === 'new' || p.state === 'error' || p.state === 'setup-failed')
     console.log(`\n${bad ? red(bold('Different')) : green(bold('Same or expected'))}  ${r.pairs.filter((p) => !p.setup).length} pairs: ${count('matches')} match, ${count('expected')} expected only, ${count('new')} with new differences, ${count('skipped')} skipped, ${count('error')} errors, ${formatMs(r.durationMs)}`)

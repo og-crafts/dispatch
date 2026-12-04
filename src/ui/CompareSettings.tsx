@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { orphanRules, type Comparison, type PlannedPair } from '../core/compare'
+import { ignoreInstead, orphanRules, secretHits, type Comparison, type PlannedPair } from '../core/compare'
 import { uid } from '../core/types'
-import type { Rule } from '../core/jsonDiff'
+import { isValidPath, type Rule } from '../core/jsonDiff'
 import type { WorkspaceApi } from './useWorkspace'
 
 const val = (v: unknown) => { const s = JSON.stringify(v); return s.length > 40 ? `${s.slice(0, 39)}…` : s }
@@ -44,6 +44,8 @@ export function EnvSelect({ ws, c, which, onChange }: { ws: WorkspaceApi; c: Com
 export function CompareSettings({ ws, c, plan, envs }: { ws: WorkspaceApi; c: Comparison; plan: PlannedPair[]; envs: boolean }) {
   const [name, setName] = useState(c.name)
   const [list, setList] = useState({ path: '', key: '' })
+  const [listError, setListError] = useState<string | null>(null)
+  const hits = secretHits(c)
   const save = (next: Comparison) => void ws.updateComparison(next)
   const orphans = orphanRules(c, plan)
   const live = c.rules.filter((r) => !orphans.includes(r))
@@ -92,6 +94,9 @@ export function CompareSettings({ ws, c, plan, envs }: { ws: WorkspaceApi; c: Co
           e.preventDefault()
           const path = list.path.trim(), key = list.key.trim()
           if (!path || !key) return
+          // A path that can't be read would match nothing (and once broke every run of the comparison).
+          if (!isValidPath(path)) { setListError(`“${path}” can’t be read as a path. Use one like items, data.items or ["odd.key"].`); return }
+          setListError(null)
           save({ ...c, rules: [...c.rules, { id: uid(), pairKey: null, kind: 'arrayKey', path, key }] }); setList({ path: '', key: '' })
         }}>
           <label className="field">List path <input aria-label="List path" placeholder="items" value={list.path} onChange={(e) => setList({ ...list, path: e.target.value })} /></label>
@@ -99,6 +104,16 @@ export function CompareSettings({ ws, c, plan, envs }: { ws: WorkspaceApi; c: Co
           <button type="submit" className="btn small" disabled={!list.path.trim() || !list.key.trim()}>Add</button>
           <span className="muted small grow">Lists are compared by position; a key matches items however they are ordered.</span>
         </form>
+        {listError && <p className="compareNotice small" role="alert">{listError}</p>}
+        {!!hits.length && <>
+          <h3 className="small">Values that look like secrets</h3>
+          <p className="muted small">They are saved with this comparison: in backups, exports and a linked workspace folder.</p>
+          <ul className="compareRules" aria-label="Values that look like secrets">
+            {hits.map((h) => <li key={`${h.where}:${h.pairKey}:${h.path}`}><span className="mono small grow">{h.path}</span>
+              <span className="muted small">{h.where === 'accepted' ? 'accepted value' : 'reference response'} · {pairName(h.pairKey)}</span>
+              <button type="button" className="btn small ghost" onClick={() => save(ignoreInstead(c, h))}>Ignore this path instead</button></li>)}
+          </ul>
+        </>}
         {!!orphans.length && <>
           <p className="muted small">These rules belong to pairs that are no longer in this comparison.{' '}
             {orphans.length > 1 && <button type="button" className="btn small ghost" onClick={() => drop(orphans.map((r) => r.id))}>Delete all</button>}</p>

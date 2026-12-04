@@ -6,10 +6,13 @@ export interface PaneLine { text: string; path: string }
 
 const MAX_LINES = 20_000
 
+const parse = (body: string): Json | undefined => { try { return JSON.parse(body) as Json } catch { return undefined } }
+
 /** Pretty-prints JSON two spaces deep and notes each line's path; text that isn't JSON is shown line by line. */
-export function printLines(body: string): PaneLine[] {
-  let v: Json
-  try { v = JSON.parse(body) } catch { return body.split('\n').slice(0, MAX_LINES).map((text) => ({ text, path: '$body' })) }
+export function printLines(body: string, parsed: Json | undefined = parse(body)): PaneLine[] {
+  const plain = () => body.split('\n').slice(0, MAX_LINES).map((text) => ({ text, path: '$body' }))
+  if (parsed === undefined) return plain()
+  const v = parsed
   const out: PaneLine[] = []
   const walk = (x: Json, segs: Segment[], indent: string, prefix: string, comma: string) => {
     if (out.length > MAX_LINES) return
@@ -27,15 +30,14 @@ export function printLines(body: string): PaneLine[] {
       out.push({ text: `${indent}}${comma}`, path })
     } else out.push({ text: `${indent}${prefix}${JSON.stringify(x)}${comma}`, path })
   }
-  try { walk(v, [], '', '', '') } catch { return body.split('\n').slice(0, MAX_LINES).map((text) => ({ text, path: '$body' })) }
+  try { walk(v, [], '', '', '') } catch { return plain() }
   return out
 }
 
-/** A path with key-matched items (`items[id=4]`) turned into the index that item has in this payload. */
-export function resolvePath(body: string, path: string): string {
-  if (!path.includes('=')) return path
-  let cur: Json
-  try { cur = JSON.parse(body) } catch { return path }
+/** A path with key-matched items (`items[id=4]`) turned into the index that item has in this (parsed) payload. */
+function resolveIn(root: Json | undefined, path: string): string {
+  if (!path.includes('=') || root === undefined) return path
+  let cur: Json = root
   const out: Segment[] = []
   for (const s of parsePath(path)) {
     if (typeof s === 'object') {
@@ -50,12 +52,36 @@ export function resolvePath(body: string, path: string): string {
   return formatPath(out)
 }
 
+/** A path with key-matched items (`items[id=4]`) turned into the index that item has in this payload. */
+export const resolvePath = (body: string, path: string): string => resolveIn(parse(body), path)
+
+/** A line's path and every path above it (`a.b[0]` → `a`, `a.b`, `a.b[0]`), outside quoted keys. */
+function prefixes(path: string): string[] {
+  const out: string[] = []
+  let quoted = false
+  for (let i = 1; i < path.length; i++) {
+    const c = path[i]
+    if (c === '"' && path[i - 1] !== '\\') quoted = !quoted
+    else if (!quoted && (c === '.' || c === '[')) out.push(path.slice(0, i))
+  }
+  out.push(path)
+  return out
+}
+
 const under = (line: string, p: string) => line === p || line.startsWith(`${p}.`) || line.startsWith(`${p}[`) || p === '$'
 
 function Pane({ label, body, marked, selected, tone }: { label: string; body: string; marked: string[]; selected: string | null; tone: 'del' | 'add' }) {
-  const lines = useMemo(() => printLines(body), [body])
-  const marks = useMemo(() => marked.map((p) => resolvePath(body, p)), [marked, body])
-  const sel = selected ? resolvePath(body, selected) : null
+  const root = useMemo(() => parse(body), [body])
+  const lines = useMemo(() => printLines(body, root), [body, root])
+  // Keyed on the content: a parent may pass new arrays with the same paths on every render.
+  const markKey = marked.join('\n')
+  const hits = useMemo(() => {
+    const marks = new Set(marked.map((p) => resolveIn(root, p)))
+    if (marks.has('$')) return lines.map(() => true)
+    return lines.map((l) => prefixes(l.path).some((x) => marks.has(x)))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [markKey, root, lines])
+  const sel = useMemo(() => (selected ? resolveIn(root, selected) : null), [selected, root])
   const first = sel === null ? -1 : lines.findIndex((l) => under(l.path, sel))
   const box = useRef<HTMLPreElement>(null)
   useEffect(() => {
@@ -66,14 +92,12 @@ function Pane({ label, body, marked, selected, tone }: { label: string; body: st
   }, [first, sel])
   return (
     <pre ref={box} className="mono small comparePane" aria-label={label}>
-      {lines.map((l, i) => {
-        const hit = marks.some((m) => under(l.path, m))
-        return <span key={i} className={`paneLine${hit ? ` ${tone}` : ''}${sel !== null && under(l.path, sel) ? ' sel' : ''}`} aria-current={i === first ? 'true' : undefined}>{l.text}{'\n'}</span>
-      })}
+      {lines.map((l, i) => (
+        <span key={i} className={`paneLine${hits[i] ? ` ${tone}` : ''}${sel !== null && under(l.path, sel) ? ' sel' : ''}`} aria-current={i === first ? 'true' : undefined}>{l.text}{'\n'}</span>
+      ))}
     </pre>
   )
 }
-
 /** The old and new payloads side by side; differing lines tinted, the selected difference scrolled into view. */
 export function ComparePanes({ oldBody, newBody, oldMarked, newMarked, selected }: { oldBody: string; newBody: string; oldMarked: string[]; newMarked: string[]; selected: { old: string | null; new: string | null } }) {
   return (

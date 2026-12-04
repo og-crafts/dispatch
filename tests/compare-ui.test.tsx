@@ -97,6 +97,17 @@ describe('the pair view', () => {
     expect(JSON.stringify(stored().pairs)).not.toContain('k-123')
     expect(stored().rules.at(-1)).toMatchObject({ kind: 'ignore', path: 'apiKey', pairKey: 'p1' })
   })
+  it('a secret accepted for all endpoints is still flagged, and listed in Settings', async () => {
+    const JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJlLXZhbHVl'
+    body = JSON.stringify({ seen: JWT })
+    await pairWith('{"seen":"plain"}')
+    expect(screen.queryByRole('note')).toBeNull()
+    await compare()
+    await act(async () => { fireEvent.click(within(rowOf('seen')).getByRole('menuitem', { name: 'Accept for all endpoints' })) })
+    await waitFor(() => expect(stored().rules.at(-1)).toMatchObject({ pairKey: null, kind: 'accept' }))
+    expect(screen.getByRole('note').textContent).toContain('seen')
+    expect(screen.getByRole('list', { name: 'Values that look like secrets' }).textContent).toContain('seen')
+  })
   it('keyboard: arrows, a and i', async () => {
     body = '{"a":1,"b":1}'
     await pairWith('{"a":2,"b":2}')

@@ -3,7 +3,7 @@
  * diffs the responses (`jsonDiff.ts`). This file is the model: pairing, rules and the secret check. Running is
  * `compareRun.ts`.
  */
-import { DEFAULT_HEADER_IGNORES, formatPath, parsePath, typeOf, type Accepted, type Classified, type Json, type Rule, type Segment } from './jsonDiff'
+import { DEFAULT_HEADER_IGNORES, formatPath, isValidPath, parsePath, typeOf, type Accepted, type Classified, type Json, type Rule, type Segment } from './jsonDiff'
 import { hideInText } from './mcpWorkspace'
 import { collectItems } from './runner'
 import { folderChain } from './runtime'
@@ -44,11 +44,43 @@ export function newComparison(name: string, init: Partial<Comparison> = {}): Com
 }
 
 /** Fills every field, so records saved by older versions (and imports) have the current shape. */
+const str = (v: unknown): v is string => typeof v === 'string'
+const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+
+/** A side as stored, or null when it can't be used. */
+function validSide(s: unknown): boolean {
+  if (!obj(s)) return false
+  switch (s.kind) {
+    case 'request': return str(s.requestId)
+    case 'example': return str(s.requestId) && str(s.exampleId)
+    case 'history': return str(s.historyId)
+    case 'payload': return typeof s.status === 'number' && Array.isArray(s.headers) && str(s.body)
+    default: return false
+  }
+}
+
+/** A rule that can be applied: right shape, and a path that can be read (files can be edited by hand). */
+function validRule(r: unknown): r is Rule {
+  if (!obj(r) || !str(r.id) || !(r.pairKey === null || str(r.pairKey))) return false
+  if (r.kind === 'ignore') return str(r.path) && isValidPath(r.path)
+  if (r.kind === 'arrayKey') return str(r.path) && isValidPath(r.path) && str(r.key) && !!r.key
+  if (r.kind !== 'accept' || !obj(r.accept) || !str(r.accept.path) || !isValidPath(r.accept.path)) return false
+  const a = r.accept
+  switch (a.change) {
+    case 'removed': case 'added': return true
+    case 'type': return str(a.from) && str(a.to)
+    case 'renamed': return str(a.to) && isValidPath(a.to)
+    case 'changed': return a.any === true || ('from' in a && 'to' in a)
+    default: return false
+  }
+}
+
 export function normalizeComparison(c: Partial<Comparison> & { id: string }): Comparison {
   return {
     name: 'Comparison', docs: '', updatedAt: Date.now(), oldEnvId: null, newEnvId: null, scope: null,
     ...c,
-    pairs: Array.isArray(c.pairs) ? c.pairs : [], rules: Array.isArray(c.rules) ? c.rules : [],
+    pairs: Array.isArray(c.pairs) ? c.pairs.filter((p) => obj(p) && str(p.id) && validSide(p.old) && validSide(p.new)) : [],
+    rules: Array.isArray(c.rules) ? c.rules.filter(validRule) : [],
     setup: Array.isArray(c.setup) ? c.setup : [], allowWrites: c.allowWrites === true,
   }
 }
@@ -107,7 +139,8 @@ export function orphanRules(c: Comparison, plan: PlannedPair[]): Rule[] {
 
 export interface SecretHit { where: 'payload' | 'accepted'; pairKey: string | null; path: string }
 
-const looksSecret = (key: string | null, v: Json | undefined) => {
+/** A value that looks like a secret: under a secret-sounding name, or a token/key pattern inside a string. */
+export const looksSecret = (key: string | null, v: Json | undefined) => {
   if (key && isSecretName(key) && v !== null && v !== '' && typeof v !== 'object') return true
   if (typeof v !== 'string') return false
   return hideInText(v) !== v

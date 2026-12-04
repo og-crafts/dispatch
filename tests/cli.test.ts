@@ -223,6 +223,14 @@ describe('dispatch-run compare', () => {
     r = await exec(['compare', d, '--comparison', 'Expected'], { DISPATCH_SECRET_LEGACY__TOKEN: 'o', DISPATCH_SECRET_TOKEN: 'x' })
     expect(r.out).toContain('  who: "o" → "x"')
   })
+  it('secret values never reach the console or the reports', async () => {
+    const env = { DISPATCH_SECRET_LEGACY__TOKEN: 'oldsecret123', DISPATCH_SECRET_V2__TOKEN: 'newsecret456' }
+    const r = await exec(['compare', d, '--comparison', 'Expected', '--json', join(dir, 'sec.json'), '--junit', join(dir, 'sec.xml')], env)
+    expect(r.out).toContain('  who: "<hidden>" → "<hidden>"')
+    for (const text of [r.out, readFileSync(join(dir, 'sec.json'), 'utf8'), readFileSync(join(dir, 'sec.xml'), 'utf8')]) {
+      expect(text).not.toContain('oldsecret123'); expect(text).not.toContain('newsecret456')
+    }
+  })
   it('JUnit has one testcase per pair, new differences as failures', async () => {
     await exec(['compare', d, '--comparison', 'Strict', '--junit', join(dir, 'cmp.xml')])
     const x = readFileSync(join(dir, 'cmp.xml'), 'utf8')
@@ -239,7 +247,7 @@ describe('dispatch-run compare', () => {
   it("the two sides don't share cookies", async () => {
     const r = await exec(['compare', d, '--comparison', 'Cookies'])
     expect(r.out).toMatch(/Login .*old 200 · new 200/)
-    expect(r.out).toContain('  cookie: "sid=1" → null')
+    expect(r.out).toContain('  cookie: "<hidden>" → null') // the old side has its login cookie, the new side none; the value itself is hidden
   })
   it('lists the compare command in --help', async () => {
     const r = await exec(['--help'])

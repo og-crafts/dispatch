@@ -141,6 +141,15 @@ describe('settings', () => {
     await waitFor(() => expect(stored().rules.at(-1)).toMatchObject({ kind: 'arrayKey', path: 'items', key: 'id', pairKey: null }))
     expect(screen.getByRole('list', { name: 'Rules' }).textContent).toContain('Match items of items by id')
   })
+  it('a list path that can’t be read is refused, not saved', async () => {
+    await open()
+    const before = stored().rules.length
+    fireEvent.change(screen.getByLabelText('List path'), { target: { value: '["data.items' } })
+    fireEvent.change(screen.getByLabelText('Match items by'), { target: { value: 'id' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add' })) })
+    expect(screen.getByRole('alert').textContent).toContain('can’t be read')
+    expect(stored().rules).toHaveLength(before)
+  })
   it('scope, name and environments change from the panel', async () => {
     await open()
     fireEvent.change(screen.getByLabelText('Scope'), { target: { value: '' } })
