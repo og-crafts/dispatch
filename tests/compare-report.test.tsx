@@ -100,6 +100,15 @@ describe('the report', () => {
     await screen.findByRole('table', { name: 'Pairs' })
     expect(states().B).toBe('expected only') // the accept counts in the report without running again
   })
+  it('row buttons sit in ordinary table cells (a flex cell leaves the row tint and line short)', async () => {
+    await open(); await run()
+    expect(document.querySelectorAll('.compareActions').length).toBeGreaterThan(0)
+    expect(document.querySelector('td.compareActions')).toBeNull()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'B' })) })
+    await screen.findByRole('table', { name: 'Differences' })
+    expect(document.querySelectorAll('.compareActions').length).toBeGreaterThan(0)
+    expect(document.querySelector('td.compareActions')).toBeNull()
+  })
   it('filter by state', async () => {
     await open(); await run()
     fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'new' } })

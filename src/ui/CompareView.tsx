@@ -111,7 +111,7 @@ export function PairView({ ws, comparison: c, pair, onBack, initial, onResult }:
 
   return (
     <div className="comparePair">
-      {onBack && <button type="button" className="btn small ghost" onClick={onBack}>← Report</button>}
+      {onBack && <button type="button" className="btn small ghost compareBack" onClick={onBack}>← Report</button>}
       <div className="compareBar">
         <div className="compareCol">
           <span className="compareTag">Old</span>
@@ -155,7 +155,7 @@ export function PairView({ ws, comparison: c, pair, onBack, initial, onResult }:
                   <td>{d.kind === 'added' ? '—' : d.kind === 'body' ? '' : show(d.old)}</td>
                   <td>{d.kind === 'removed' ? <i className="muted">missing</i> : d.kind === 'body' ? '' : show(d.new)}</td>
                   <td><span className={`pill ${d.state}`}>{d.state === 'new' ? KIND[d.kind] : `${KIND[d.kind]}, ${d.state}`}</span></td>
-                  <td className="compareActions">
+                  <td><div className="compareActions">
                     {d.state === 'new' ? <>
                       <button type="button" className="btn small ghost" onClick={(e) => { e.stopPropagation(); accept(d) }}>Accept</button>
                       <button type="button" className="btn small ghost" onClick={(e) => { e.stopPropagation(); ignore(d) }}>Ignore</button>
@@ -168,7 +168,7 @@ export function PairView({ ws, comparison: c, pair, onBack, initial, onResult }:
                         </div>
                       </details>
                     </> : d.ruleId && <button type="button" className="btn small ghost" onClick={(e) => { e.stopPropagation(); undo(d) }}>Undo</button>}
-                  </td>
+                  </div></td>
                 </tr>
               ))}
               {!!quiet.length && !showQuiet && (

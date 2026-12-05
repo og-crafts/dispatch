@@ -67,7 +67,7 @@ export function CompareReport({ ws, comparison: c, plan, results, run, onRun, on
           {p.explicit && <span className="compareTag">own pair</span>}</td>
         <td className="muted">{p.path}</td>
         <td><span className={`compareState pill ${tone(r)}`}>{stateText(r, run.running)}</span></td>
-        <td className="compareActions">{menu(p)}</td>
+        <td><div className="compareActions">{menu(p)}</div></td>
       </tr>
     )
   }

@@ -1131,7 +1131,8 @@ body.resizingRows { cursor: row-resize; user-select: none; -webkit-user-select: 
 .compareList tr.expected td:first-child { box-shadow: inset 3px 0 var(--good); }
 .compareList tr.ignored { color: var(--faint); }
 .compareList tr.sel td { background: var(--primary-soft); }
-.compareActions { display: flex; gap: 4px; justify-content: flex-end; white-space: nowrap; }
+.compareActions { display: flex; gap: 4px; align-items: center; justify-content: flex-end; white-space: nowrap; }
+.compareBack { align-self: flex-start; }
 .compareTag { align-self: flex-start; font-size: 11px; color: var(--muted); border: 1px solid var(--outline); border-radius: 999px; padding: 0 6px; }
 .pill.new { background: var(--danger-soft); color: var(--danger); }
 .pill.expected { background: var(--good-soft); color: var(--good); }
