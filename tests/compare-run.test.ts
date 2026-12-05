@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import { newComparison, pairKeyOf, type Comparison } from '../src/core/compare'
+import { newComparison, pairKeyOf, planPairs, type Comparison } from '../src/core/compare'
 import { compareToJson, compareToJUnit, differenceLine, isWrite, reclassifyPair, runComparison, type CompareRunConfig, type PairResult } from '../src/core/compareRun'
 import { InlineEngine, scriptPipeline } from '../src/core/scriptPipeline'
 import { CookieTransport, type SendOptions, type Transport } from '../src/core/transport'
 import { CookieJars } from '../src/core/cookies'
-import { defaultSettings, kv, newCollection, newEnvironment, newRequest, type HistoryEntry, type HttpResponse, type PreparedRequest, type RequestDef } from '../src/core/types'
+import { authPipeline } from '../src/core/auth'
+import { defaultSettings, emptyAuth, kv, newCollection, newEnvironment, newRequest, type HistoryEntry, type HttpResponse, type PreparedRequest, type RequestDef } from '../src/core/types'
 
 type Seen = { host: string; path: string; method: string; auth: string; jar?: string }
 class Fake implements Transport {
@@ -230,6 +231,34 @@ describe('runComparison', () => {
       expect(r.pairs[0].state).toBe('setup-failed')
     })
 
+    it.each(['collection', 'request'] as const)('a refreshed OAuth token (on the %s) is kept per side, so a rotating refresh token is not spent twice', async (owner) => {
+      // Each server hands out a new refresh token and refuses the one it replaced.
+      const valid = new Map([['old.test', 'old-r1'], ['new.test', 'new-r1']])
+      let n = 0
+      const t: Transport = { label: 'fake', unrestricted: true, async send(p) {
+        const u = new URL(p.url)
+        if (u.pathname === '/token') {
+          const rt = new URLSearchParams(p.body ?? '').get('refresh_token')
+          if (rt !== valid.get(u.host)) return { status: 400, statusText: 'Bad', headers: [], body: '{"error":"invalid_grant"}', binary: false, size: 0, timeMs: 1 }
+          n++; valid.set(u.host, `${u.host}-r${n + 1}`)
+          return { status: 200, statusText: 'OK', headers: [], body: JSON.stringify({ access_token: `${u.host}-a${n}`, refresh_token: valid.get(u.host), expires_in: 3600 }), binary: false, size: 0, timeMs: 1 }
+        }
+        const auth = p.headers.find(([k]) => k.toLowerCase() === 'authorization')?.[1] ?? ''
+        return { status: auth.startsWith(`Bearer ${u.host}-a`) ? 200 : 401, statusText: '', headers: [], body: '{"ok":true}', binary: false, size: 11, timeMs: 1 }
+      } }
+      const oauth = { ...emptyAuth('oauth2'), tokenUrl: '{{baseUrl}}/token', accessToken: 'expired', refreshToken: '{{rt}}', expiresAt: 1 }
+      const envs = [{ ...legacy, variables: [...legacy.variables, kv('rt', 'old-r1')] }, { ...v2, variables: [...v2.variables, kv('rt', 'new-r1')] }]
+      const a = req('A', 'GET', '{{baseUrl}}/a', 1, owner === 'request' ? { auth: oauth } : {})
+      const b = req('B', 'GET', '{{baseUrl}}/b', 2, owner === 'request' ? { auth: oauth } : {})
+      const twice = { id: 'again', old: { kind: 'request' as const, requestId: a.id }, new: { kind: 'request' as const, requestId: a.id } }
+      // On the request: the same request twice on each side; on the collection: two requests that inherit it.
+      const c = owner === 'request' ? { scope: null, pairs: [twice, { ...twice, id: 'again2' }] } : { pairs: [twice] }
+      const cfg = setup([a, b], c, { environments: envs, collections: [owner === 'collection' ? { ...col, auth: oauth } : col] })
+      expect(planPairs(cfg.comparison, cfg)).toHaveLength(2)
+      const r = await runComparison(cfg, t, authPipeline({}, t))
+      expect(r.pairs.map((p) => [p.name, p.old.error, p.new.error, p.old.payload?.status, p.new.payload?.status])).toEqual(r.pairs.map((p) => [p.name, null, null, 200, 200]))
+      expect(r.secrets).toEqual(expect.arrayContaining(['old.test-a1']))
+    })
     it('the run knows script-set auth/jwt/sid/bearer values and a token replaced within one pair, but not URLs (R6)', async () => {
       const me = req('Me', 'GET', '{{baseUrl}}/me', 1, {
         headers: [kv('Authorization', 'Bearer {{token}}')],

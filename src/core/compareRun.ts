@@ -12,7 +12,7 @@ import { HIDDEN } from './mcpWorkspace'
 import { isSecretName } from './share'
 import { execute, isWriteMethod, sendOptions, type Pipeline, type RunContext } from './runtime'
 import type { Transport } from './transport'
-import { uid, type Collection, type Environment, type Folder, type HistoryEntry, type KV, type RequestDef, type Settings, type TestResult } from './types'
+import { uid, type Auth, type Collection, type Environment, type Folder, type HistoryEntry, type KV, type RequestDef, type Settings, type TestResult } from './types'
 
 export type SideName = 'old' | 'new'
 
@@ -118,7 +118,10 @@ export function reclassifyPair(p: PairResult, rules: Rule[]): PairResult {
   return { ...out, state: pairState(out) }
 }
 
-interface SideState { environment: Environment | null; collections: Map<string, Collection>; globals: KV[]; locals: Map<string, string> }
+/** What one side has during a run: its own copies, so nothing it sets or refreshes reaches the other side. OAuth
+ * tokens refreshed while sending stay with the side (folders and collections in their copies, a request's in
+ * `requestAuth`), so a rotating refresh token isn't spent twice. */
+interface SideState { environment: Environment | null; collections: Map<string, Collection>; folders: Folder[]; requestAuth: Map<string, Partial<Auth>>; globals: KV[]; locals: Map<string, string> }
 
 const blank = (skipped: SideResult['skipped'] = null, error: string | null = null): SideResult =>
   ({ payload: null, timeMs: null, error, skipped, tests: [], url: '', method: '' })
@@ -136,8 +139,8 @@ export async function runComparison(cfg: CompareRunConfig, transport: Transport,
     if (id && !envOf(id)) { result.error = `The environment of the ${side} side no longer exists. Pick another one for this comparison.`; return result }
   }
   const state: Record<SideName, SideState> = {
-    old: { environment: structuredClone(envOf(c.oldEnvId) ?? null), collections: new Map(cfg.collections.map((x) => [x.id, structuredClone(x)])), globals: structuredClone(cfg.globals), locals: new Map() },
-    new: { environment: structuredClone(envOf(c.newEnvId) ?? null), collections: new Map(cfg.collections.map((x) => [x.id, structuredClone(x)])), globals: structuredClone(cfg.globals), locals: new Map() },
+    old: { environment: structuredClone(envOf(c.oldEnvId) ?? null), collections: new Map(cfg.collections.map((x) => [x.id, structuredClone(x)])), folders: structuredClone(cfg.folders), requestAuth: new Map(), globals: structuredClone(cfg.globals), locals: new Map() },
+    new: { environment: structuredClone(envOf(c.newEnvId) ?? null), collections: new Map(cfg.collections.map((x) => [x.id, structuredClone(x)])), folders: structuredClone(cfg.folders), requestAuth: new Map(), globals: structuredClone(cfg.globals), locals: new Map() },
   }
   const byId = new Map(cfg.requests.map((r) => [r.id, r]))
   const secret = (v: KV) => !!v.value && (!!v.secret || heldName(v.key))
@@ -159,15 +162,22 @@ export async function runComparison(cfg: CompareRunConfig, transport: Transport,
   if (cfg.only) { const only = new Set(cfg.only); plan = plan.filter((p) => p.setup || only.has(p.key)) }
   plan = [...plan.filter((p) => p.setup), ...plan.filter((p) => !p.setup)]
 
-  async function send(r: RequestDef, side: SideName, setup: boolean): Promise<SideResult> {
+  async function send(saved: RequestDef, side: SideName, setup: boolean): Promise<SideResult> {
     const s = state[side]
+    const refreshed = s.requestAuth.get(saved.id)
+    const r = refreshed ? { ...saved, auth: { ...saved.auth, ...refreshed } } : saved
     const ctx: RunContext = {
       collection: r.collectionId ? s.collections.get(r.collectionId) ?? null : null,
-      folders: cfg.folders, environment: s.environment, globals: s.globals, locals: s.locals, sideJar: jarFor(side),
+      folders: s.folders, environment: s.environment, globals: s.globals, locals: s.locals, sideJar: jarFor(side),
       readOnly: !setup && !cfg.allowWrites,
     }
     const x = await execute(r, ctx, transport, sendOptions(r, cfg.settings, hooks.signal), pipeline)
     if (ctx.locals) s.locals = ctx.locals // scripts replace the map (dx.vars)
+    // A refreshed OAuth token: the pipeline put it in ctx (folder, collection) or handed it back (request).
+    s.folders = ctx.folders
+    if (ctx.collection) s.collections.set(ctx.collection.id, ctx.collection)
+    if (x.authUpdate?.owner === 'request') s.requestAuth.set(r.id, { ...refreshed, ...x.authUpdate.patch })
+    for (const v of Object.values(x.authUpdate?.patch ?? {})) if (typeof v === 'string' && v) held.add(v)
     if (x.changes.environment && s.environment) s.environment = { ...s.environment, variables: x.changes.environment }
     if (x.changes.collection && ctx.collection) s.collections.set(ctx.collection.id, { ...ctx.collection, variables: x.changes.collection })
     if (x.changes.globals) s.globals = x.changes.globals
