@@ -205,19 +205,24 @@ unpack it from `apt-get download libasound2t64` with `dpkg-deb -x` and set `LD_L
 
 ## Where we left off
 
-**Resume here (2026-12-05): API compare and its minors (#120) are merged.** Built 2026-12-04 without owner input
-(as asked) as stacked PRs #115–#119, merged by the owner's word on 2026-12-05 (`main` a2296ff, CI green on every job).
+**Resume here (2026-12-05, end of day): API compare and its minors are merged; next is the release.** Built 2026-12-04
+without owner input (as asked) as stacked PRs #115–#119, merged by the owner's word on 2026-12-05 (`main` a2296ff).
 Spec `docs/superpowers/specs/2026-12-04-api-compare-design.md`, plan `docs/superpowers/plans/2026-12-04-api-compare.md`,
 guide `docs/COMPARE.md`. Windows desktop check done 2026-12-05 on the Predator (CI build, MSI unpacked with `msiexec /a`,
 `USERPROFILE`/`APPDATA`/`LOCALAPPDATA`/`WEBVIEW2_USER_DATA_FOLDER` in a scratch folder, CDP on 9222, Playwright
 `connectOverCDP`; owner's data untouched): report and pair view in all looks, light and dark; accepts kept after a restart.
-Not checked: 720×480, scaling, drag and drop.
-**PR #120 (`fix/compare-minors`, merged 2026-12-05 by the owner's word, `main` f456ba2, CI green):** every deferred minor from the #119 comment fixed with tests (path
-tokens and quoted keys, `$status` namespace, notes and pane caps, deleted scope, browser logins as writes, stale ref in
-`replaceSpaceContents`, a/i tooltips and Enter, report secrets R5–R7, OAuth tokens kept per side). Suite 1756/1756
-(`--maxWorkers=4`; final run 1758/1760, the 2 cookies-ui load flakes pass alone), typecheck, build and build:cli pass; independent review of the secret changes: see the PR (its open minors are listed there).
-**Next:** the feature ships with the next version bump (needs a changelog.json entry).
-Kan card "API compare (#115–#119)" is in Done.
+**PR #120** (deferred minors: path tokens, `$status`, caps, deleted scope, browser logins as writes, stale ref in
+`replaceSpaceContents`, a/i tooltips and Enter, report secrets R5–R7, OAuth tokens kept per side) merged 2026-12-05 by
+the owner's word: `main` f456ba2, CI green on every job. Review minors still open are listed on #120 (short secret inside
+an item path, `?code=US` hidden, `$status` formatPath/parsePath round trip). **PR #121** (these notes) is open.
+**"A unit test that never finishes":** the owner asked on 2026-12-05; not reproduced. On f456ba2 `npx vitest run
+--maxWorkers=4` passed 91 files / 1760 tests in 125 s (slowest 7.2 s, linkedworkspaces secrets sync) and `cargo test`
+in src-tauri passed 40 tests. Waiting for the owner's command, branch or file; suspects: `npx vitest` without `run`
+(watch mode never exits), uncommitted work, or `tests/browser.test.ts` run alone where Chromium can't start.
+**Next, as proposed to the owner (not yet chosen):** (1) merge #121; (2) Windows check of compare at 720×480, display
+scaling and drag and drop (scratch profile as above); (3) release PR: version bump + changelog.json entry per
+`docs/RELEASING.md` (tag and publish need the owner's yes); (4) install-and-update proof after publish; (5) optional:
+the #120 review minors. Kan card "API compare (#115–#119)" is in Done.
 
 Updated 2026-11-24. **Pending work is tracked on the Kan board "Dispatch"**
 (https://kanban.gautamlabs.io/boards/mb7hut0k7z77; CLI: `KAN_BOARD=mb7hut0k7z77 ~/bin/kan show|card|move|note|desc`).
