@@ -63,6 +63,7 @@ export function spaceContent(ws: WorkspaceApi, space: Space): WorkspaceContent {
     space: { id: folderIdOf(space), name: space.name }, collections,
     folders: ws.folders.filter((f) => ids.has(f.collectionId)), requests: ws.requests.filter((r) => !!r.collectionId && ids.has(r.collectionId)),
     environments: ws.allEnvironments.filter((e) => spaceOf(e) === space.id), flows: ws.allFlows.filter((f) => spaceOf(f) === space.id),
+    comparisons: ws.allComparisons.filter((c) => spaceOf(c) === space.id),
   }
 }
 
@@ -117,7 +118,7 @@ export async function reloadSpace(ws: WorkspaceApi, fs: FolderApi, space: Space,
   const r = await readSpaceFiles(ws, space, files)
   await ws.backupNow('before-folder')
   const here = <T extends { workspaceId?: string }>(x: T) => ({ ...x, workspaceId: space.id })
-  await ws.replaceSpaceContents(space.id, { ...r, collections: r.collections.map(here), environments: r.environments.map(here), flows: r.flows.map(here) })
+  await ws.replaceSpaceContents(space.id, { ...r, collections: r.collections.map(here), environments: r.environments.map(here), flows: r.flows.map(here), comparisons: r.comparisons.map(here) })
   await db.putFolderState(spaceKey(space.id), remember(files))
   ws.setFolderStatus(spaceKey(space.id), { conflicts: [], at: Date.now() })
   return r.warnings
@@ -134,8 +135,8 @@ async function readSpaceFiles(ws: WorkspaceApi, space: Space, files: FileEntry[]
     requests: ws.requests.filter((q) => q.collectionId !== null && colIds.has(q.collectionId)),
     environments: ws.allEnvironments.filter((e) => spaceOf(e) === space.id),
   }
-  const mine = new Set([...own.collections, ...own.folders, ...own.requests, ...own.environments, ...ws.allFlows.filter((f) => spaceOf(f) === space.id)].map((x) => x.id))
-  const taken = new Set([...ws.allCollections, ...ws.folders, ...ws.requests, ...ws.allEnvironments, ...ws.allFlows].map((x) => x.id).filter((x) => !mine.has(x)))
+  const mine = new Set([...own.collections, ...own.folders, ...own.requests, ...own.environments, ...ws.allFlows.filter((f) => spaceOf(f) === space.id), ...ws.allComparisons.filter((c) => spaceOf(c) === space.id)].map((x) => x.id))
+  const taken = new Set([...ws.allCollections, ...ws.folders, ...ws.requests, ...ws.allEnvironments, ...ws.allFlows, ...ws.allComparisons].map((x) => x.id).filter((x) => !mine.has(x)))
   const r = reIdTaken(filesToWorkspace(files, parse, own), taken)
   if (r.space.id !== folderIdOf(space)) throw new Error(`That folder now holds a different workspace (“${r.space.name}”).`)
   return r
@@ -368,7 +369,7 @@ function jobsFor(ws: WorkspaceApi, stringify: (v: unknown) => string): Job[] {
       apply: async (files, label) => {
         const r = await readSpaceFiles(ws, x, files)
         const here = <T extends { workspaceId?: string }>(i: T) => ({ ...i, workspaceId: x.id })
-        return ws.replaceSpaceContents(x.id, { ...r, collections: r.collections.map(here), environments: r.environments.map(here), flows: r.flows.map(here) }, { keepEdits: true, trashLabel: label, ifUnchanged: true })
+        return ws.replaceSpaceContents(x.id, { ...r, collections: r.collections.map(here), environments: r.environments.map(here), flows: r.flows.map(here), comparisons: r.comparisons.map(here) }, { keepEdits: true, trashLabel: label, ifUnchanged: true })
       },
     })),
     ...ws.allCollections.filter((c) => c.linkedDir).map((c): Job => ({
@@ -524,5 +525,5 @@ export function useFolderSync(ws: WorkspaceApi, notify: (m: string) => void, fs:
       })()
     }, 800)
     return () => clearTimeout(t)
-  }, [ws.ready, tick, ws.spaces, ws.allCollections, ws.folders, ws.requests, ws.allEnvironments, ws.allFlows]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ws.ready, tick, ws.spaces, ws.allCollections, ws.folders, ws.requests, ws.allEnvironments, ws.allFlows, ws.allComparisons]) // eslint-disable-line react-hooks/exhaustive-deps
 }

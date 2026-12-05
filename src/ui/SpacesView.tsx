@@ -97,13 +97,14 @@ export function SpacesView({ ws, ask, confirm, notify }: { ws: WorkspaceApi; ask
           const cols = ws.allCollections.filter((c) => spaceOf(c) === x.id).length
           const envs = ws.allEnvironments.filter((e) => spaceOf(e) === x.id).length
           const flows = ws.allFlows.filter((f) => spaceOf(f) === x.id).length
+          const comps = ws.allComparisons.filter((c) => spaceOf(c) === x.id).length
           const st = ws.folderStatus[`space:${x.id}`]
           const open = x.id === ws.activeSpaceId
           return (
             <li key={x.id} className={`spaceCard${open ? ' on' : ''}`} aria-label={x.name}>
               <div className="spaceHead">
                 <b className="spaceName">{x.name}</b>{open && <span className="pill">open</span>}
-                <span className="muted small">{count(cols, 'collection')} · {count(envs, 'environment')} · {count(flows, 'flow')}</span>
+                <span className="muted small">{count(cols, 'collection')} · {count(envs, 'environment')} · {count(flows, 'flow')}{comps ? ` · ${count(comps, 'comparison')}` : ''}</span>
                 <span className="spaceActions">
                   {!open && <button type="button" className="btn small" onClick={() => ws.switchSpace(x.id)}>Open</button>}
                   <button type="button" className="btn small ghost" onClick={async () => { const n = await ask('Rename workspace', x.name); if (n) await ws.renameSpace(x.id, n) }}>Rename</button>
