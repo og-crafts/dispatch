@@ -98,8 +98,8 @@ export class CookieJar {
 export const jarKey = (environmentId: string | null, workspaceId: string) => environmentId ?? `none:${workspaceId}`
 
 /** The jar a request belongs to, or the one in use when its run started. */
-export const cookieKey = (ctx: { environment: Environment | null; collection: Collection | null; jar?: string }): string | undefined =>
-  ctx.environment ? ctx.environment.id : ctx.collection ? jarKey(null, spaceOf(ctx.collection)) : ctx.jar
+export const cookieKey = (ctx: { environment: Environment | null; collection: Collection | null; jar?: string; sideJar?: string }): string | undefined =>
+  ctx.sideJar ?? (ctx.environment ? ctx.environment.id : ctx.collection ? jarKey(null, spaceOf(ctx.collection)) : ctx.jar)
 
 /** All the cookie jars, by key. */
 export class CookieJars {
