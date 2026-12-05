@@ -1,6 +1,7 @@
 /** The pipeline hook that runs browser-login requests and stores what they extract. */
 import type { HttpResponse } from './types'
-import type { CookieJar } from './cookies'
+import { cookieKey, type CookieJar } from './cookies'
+import type { CookieTransport } from './transport'
 import type { Pipeline, RunContext } from './runtime'
 import { prepareContext } from './runtime'
 import { scopeFor } from './prepare'
@@ -11,6 +12,10 @@ import { type BrowserLauncher, runBrowserSteps, storeExtracted } from './browser
  * Extracted values go into the active environment (secret), or Globals when there's none, so the next requests
  * can use them; cookies go into the cookie jar.
  */
+/** The jar a browser login's cookies go to: the one its run uses (a comparison side's own jar, the environment's
+ * jar), so they reach the requests that follow. */
+export const browserJar = (t: CookieTransport) => (ctx: RunContext): CookieJar => t.jar(cookieKey(ctx))
+
 export function browserHook(launcher: BrowserLauncher, jar?: (ctx: RunContext) => CookieJar | null): NonNullable<Pipeline['browser']> {
   return async (req, ctx, out, signal) => {
     const scope = scopeFor(prepareContext(ctx, req))

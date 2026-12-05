@@ -1,27 +1,15 @@
 import { useState } from 'react'
 import type { Comparison, ExplicitPair, PlannedPair, Side } from '../core/compare'
-import type { PairResult, SideResult } from '../core/compareRun'
+import { pairStateText, type PairResult } from '../core/compareRun'
 import { uid } from '../core/types'
 import { writesWarning } from './CompareSettings'
 import type { WorkspaceApi } from './useWorkspace'
 
 type Filter = 'all' | 'new' | 'expected' | 'matches' | 'skipped' | 'error'
 
-const SKIPPED: Record<NonNullable<SideResult['skipped']>, string> = { writes: 'writes off', missing: 'missing', 'setup-failed': 'setup failed', script: 'skipped by its script' }
-
-const sideStatus = (s: SideResult) => s.skipped ? SKIPPED[s.skipped] : s.error ? 'error' : s.tests.some((t) => !t.passed) ? 'test failed' : s.payload ? String(s.payload.status) : '—'
-
 /** What a report row says about its pair. */
 export function stateText(r: PairResult | undefined, running: boolean): string {
-  if (!r) return running ? 'waiting' : 'not run'
-  switch (r.state) {
-    case 'setup-ok': case 'setup-failed': return `old ${sideStatus(r.old)} · new ${sideStatus(r.new)}`
-    case 'matches': return 'matches'
-    case 'expected': return 'expected only'
-    case 'new': return `${r.differences.filter((d) => d.state === 'new').length} new`
-    case 'skipped': return `skipped (${SKIPPED[(r.old.skipped ?? r.new.skipped)!]})`
-    case 'error': return 'error'
-  }
+  return r ? pairStateText(r) : running ? 'waiting' : 'not run'
 }
 
 const tone = (r: PairResult | undefined) => !r ? '' : r.state === 'new' || r.state === 'error' || r.state === 'setup-failed' ? 'new' : r.state === 'matches' || r.state === 'setup-ok' ? 'matches' : r.state === 'expected' ? 'expected' : 'ignored'
@@ -79,7 +67,7 @@ export function CompareReport({ ws, comparison: c, plan, results, run, onRun, on
           {p.explicit && <span className="compareTag">own pair</span>}</td>
         <td className="muted">{p.path}</td>
         <td><span className={`compareState pill ${tone(r)}`}>{stateText(r, run.running)}</span></td>
-        <td className="compareActions">{menu(p)}</td>
+        <td><div className="compareActions">{menu(p)}</div></td>
       </tr>
     )
   }

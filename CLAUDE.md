@@ -12,7 +12,7 @@ about each, without naming or disparaging anyone.
 ## Layout
 
 - `src/core/` — logic with no React, shared by the app and the CLI:
-  - model and storage: `types.ts`, `db.ts` (IndexedDB v4; records normalized on read), `backup.ts` (Dispatch backup,
+  - model and storage: `types.ts`, `db.ts` (IndexedDB v5 since comparisons; records normalized on read), `backup.ts` (Dispatch backup,
     Postman), `openapi.ts` (OpenAPI/Swagger/HAR)
   - building and sending: `vars.ts` + `fake.ts` ({{variables}}), `url.ts`, `prepare.ts` (variables + auth + body),
     `runtime.ts` (`execute`: the one pipeline everything uses), `auth.ts` (JWT, AWS SigV4, Digest, OAuth 2),
@@ -35,13 +35,18 @@ about each, without naming or disparaging anyone.
     in, one reply out; shared by `dispatch-run mcp` (stdio, first collection) and the desktop app's local MCP
     endpoint (every collection in the active workspace, with hooks that save script/token changes like Send does).
   - `mcpLogs.ts`: read-only MCP tools get_logs (the Console), list_history / get_history_entry (sends with responses, open workspace only) and get_environment, offered when Settings → AI assistants → "Let them read the console, history and environments" (`mcpHostLogs`, off by default) is on. Output goes through `Redactor`: get_request's pattern hiding plus every known secret value (secret or secret-named variables, auth fields, sensitive headers, the MCP token) wherever it appears.
+  - comparisons (`docs/COMPARE.md`): `jsonDiff.ts` (structural diff of two payloads, paths, rules, `classify`),
+    `compare.ts` (the saved `Comparison`, `planPairs`, secret check, `acceptFrom`), `compareRun.ts` (`runComparison`:
+    two sides that share nothing, own cookie jar each, writes gated; report words, JSON and JUnit). UI:
+    `CompareView.tsx` (pair view), `CompareReport.tsx`, `CompareSettings.tsx`, `ComparePanes.tsx`. Stored in IndexedDB
+    `comparisons` and as `comparisons/<slug>.compare.yaml` in workspace folders; CLI `dispatch-run compare`.
   - `flows.ts`: flow graph (nodes, wires from output ports) and `runFlow`; straight chains run in a loop, recursion
     only for branches and For each (deep recursion overflowed the stack). Stored in IndexedDB v4 `flows`.
 - `src/ui/` — `useWorkspace.ts` holds all state and actions; one component per view (RequestPane, ResponsePane,
   RunnerView, LoadView, DocsView, MockView, RealtimePane for WebSocket/MQTT/SSE/Socket.IO, GrpcPane, Editors,
   SettingsView/CookiesView, BackupsView, Schedules, ResponseHistory…). `editor/codemirror.ts` is the lazy editor;
   `CodeArea` falls back to a textarea in jsdom. `linkedDirs.ts` syncs collections to folders.
-- App shell: `Sidebar.tsx` is a nav rail (Home, the four library sections as tabs, Runner/Load test/Schedules,
+- App shell: `Sidebar.tsx` is a nav rail (Home, the five library sections as tabs (Collections, Flows, Comparisons, History, Environments), Runner/Load test/Schedules,
   Workspaces, Settings) plus a library panel that folds (pick the open section again) and resizes (edge handle in
   the gap, arrow keys; width in localStorage `dispatch.sideWidth`). Pages open as one extra tab in the tab bar
   (`TabBar` `page`), so requests are one click away. `HomeView.tsx` is the Home page; `Icons.tsx` the line icons.
@@ -74,7 +79,7 @@ about each, without naming or disparaging anyone.
   `docs/TELEMETRY.md`. Never put user content in an event.
 - `src/ui/FlowView.tsx` — the flow canvas (absolutely placed blocks, SVG wires, pointer drag; every wire can also
   be set from the side panel's “Then go to” selects, which is what keyboard users and tests use).
-- `src/cli/main.ts` — `dispatch-run` (run, `load`, `mock`, `mcp`, `flow`); bundled by `scripts/build-cli.mjs`.
+- `src/cli/main.ts` — `dispatch-run` (run, `load`, `mock`, `mcp`, `flow`, `compare`); bundled by `scripts/build-cli.mjs`.
 - `src-tauri/src/lib.rs` — send/cancel (proxy, mTLS, CA certs), save files, open URL, OAuth loopback, mock server
   sockets, SSE streams, notifications, collection folders (pick/read/write);
   `grpc.rs` — gRPC (tonic + prost-reflect + protox); `mcp_host.rs` — local MCP endpoint (127.0.0.1 only,
@@ -169,6 +174,9 @@ unpack it from `apt-get download libasound2t64` with `dpkg-deb -x` and set `LD_L
 - Run `npm run build` before committing, not just tests: a worker-format change once passed tests but broke the
   build. The script worker must stay `worker: { format: 'es' }`.
 - CodeMirror and React: never push a value the editor itself emitted back into it (CodeArea tracks emitted values).
+- Windows, Git Bash: run vitest from `cd 'f:/Projects/OG-Crafts/dispatch'` (lowercase drive). From `/f/...` it loads
+  two copies of the runner and fails with "Cannot read properties of undefined (reading 'config')". If
+  `.git/objects` refuses a write ("Permission denied"), retrying works.
 - Port 4321 is taken on this machine by another app; use other ports for test servers.
 - Tauri commands can't also be `pub` at the crate root; expose a separate pub function for tests.
 - Browser-login tests use Playwright's Chromium with `DISPATCH_BROWSER_ARGS=--no-sandbox` (AppArmor blocks its
@@ -188,9 +196,30 @@ unpack it from `apt-get download libasound2t64` with `dpkg-deb -x` and set `LD_L
   `new Function` inside the script Worker (ajv and handlebars compile there too); the main bundle has no eval. Whether a
   worker loaded from the app gets the page's CSP differs between engines, and the macOS/Linux webviews (WebKit) couldn't
   be tested on 2026-11-21, so it stays until scripts are checked with it removed on all three OSes.
+- Anything that writes comparison results outside the app (console, JSON, JUnit, logs) must go through the
+  scrubber in `compareRun.ts` (`differenceLine`, `compareToJson`, `compareToJUnit`, `scrubText`) with the run's
+  `secrets`; paths are scrubbed too (`[token=…]` item keys). The planted-secret tests in `compare-run`/`cli` pin it.
+- The full suite at default parallelism sometimes fails timing tests under load (linked-workspace vault, assistant
+  card undo, cookies UI, themes); they pass alone. Use `npx vitest run --maxWorkers=4` for a count to quote.
 - MCP sign-in redirects to `http://127.0.0.1:33418/callback`, which a registered client is bound to; tests use 33419.
 
 ## Where we left off
+
+**Resume here (2026-12-05): API compare.** Built 2026-12-04 without owner input (as asked), as stacked PRs
+**#115–#119** (`feature/api-compare`, `-2` … `-5`; #115 → main). Spec `docs/superpowers/specs/2026-12-04-api-compare-design.md`,
+plan `docs/superpowers/plans/2026-12-04-api-compare.md`, guide `docs/COMPARE.md`. Two independent reviews done; all
+Critical/Important findings fixed with tests (the secret and crash fixes are only in #119: land the stack together,
+bottom first, keep base branches). Suite 1740/1740 (`--maxWorkers=4`), `npm run build` and `build:cli` pass; CI green
+on every job of #119 after f345e1a (an unmounted render in `mcp-host.test.tsx` had failed the test job).
+**Windows desktop check done 2026-12-05** (Predator, CI build of #119 `dispatch-windows`, MSI unpacked with
+`msiexec /a`, `USERPROFILE`/`APPDATA`/`LOCALAPPDATA`/`WEBVIEW2_USER_DATA_FOLDER` all in a scratch folder, CDP on 9222,
+driven locally with Playwright `connectOverCDP`; the owner's data untouched, checked by file times): report and pair
+view in all three looks light and dark, `a` and the Accept button, accepts kept after a restart, one process, no page
+errors. It found two drawing glitches (row tint/lines short of the action cells; ← Report centred in the Dispatch
+look), fixed in e83e279 and checked in vite preview. Not checked: 720×480, scaling, drag and drop.
+Rulings and deferred minors: the comment on #119. Kan card "API compare (#115–#119)" is in **Testing**.
+**Next:** (1) owner reviews and merges #115→#119; (2) pick from the deferred minors
+(quoted keys in Accept-for-every-item, numeric/short secrets, `$status`/`$headers` namespace clash, 20 000-line pane cap).
 
 Updated 2026-11-24. **Pending work is tracked on the Kan board "Dispatch"**
 (https://kanban.gautamlabs.io/boards/mb7hut0k7z77; CLI: `KAN_BOARD=mb7hut0k7z77 ~/bin/kan show|card|move|note|desc`).

@@ -100,6 +100,15 @@ describe('the report', () => {
     await screen.findByRole('table', { name: 'Pairs' })
     expect(states().B).toBe('expected only') // the accept counts in the report without running again
   })
+  it('row buttons sit in ordinary table cells (a flex cell leaves the row tint and line short)', async () => {
+    await open(); await run()
+    expect(document.querySelectorAll('.compareActions').length).toBeGreaterThan(0)
+    expect(document.querySelector('td.compareActions')).toBeNull()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'B' })) })
+    await screen.findByRole('table', { name: 'Differences' })
+    expect(document.querySelectorAll('.compareActions').length).toBeGreaterThan(0)
+    expect(document.querySelector('td.compareActions')).toBeNull()
+  })
   it('filter by state', async () => {
     await open(); await run()
     fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'new' } })
@@ -132,6 +141,23 @@ describe('settings', () => {
     await act(async () => { fireEvent.click(within(list).getByRole('button', { name: 'Delete' })) })
     await waitFor(() => expect(stored().rules.map((r) => r.id)).not.toContain('gone'))
     expect(screen.queryByRole('list', { name: 'Rules for pairs that are gone' })).toBeNull()
+  })
+  it('a list can be matched by a key instead of by position', async () => {
+    await open()
+    fireEvent.change(screen.getByLabelText('List path'), { target: { value: 'items' } })
+    fireEvent.change(screen.getByLabelText('Match items by'), { target: { value: 'id' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add' })) })
+    await waitFor(() => expect(stored().rules.at(-1)).toMatchObject({ kind: 'arrayKey', path: 'items', key: 'id', pairKey: null }))
+    expect(screen.getByRole('list', { name: 'Rules' }).textContent).toContain('Match items of items by id')
+  })
+  it('a list path that can’t be read is refused, not saved', async () => {
+    await open()
+    const before = stored().rules.length
+    fireEvent.change(screen.getByLabelText('List path'), { target: { value: '["data.items' } })
+    fireEvent.change(screen.getByLabelText('Match items by'), { target: { value: 'id' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add' })) })
+    expect(screen.getByRole('alert').textContent).toContain('can’t be read')
+    expect(stored().rules).toHaveLength(before)
   })
   it('scope, name and environments change from the panel', async () => {
     await open()

@@ -31,6 +31,9 @@ see the privacy policy.
 - Scheduled runs with failure notifications.
 - Server-sent events and Socket.IO.
 - Response history per request with side-by-side compare.
+- Moving to a new API version? Comparisons send the same requests to the old and the new API and list what changed,
+  field by field. Accept what you expected, and reruns (in the app or with `dispatch-run compare` in CI) show only
+  the new surprises. Reads only unless you allow writes; see `docs/COMPARE.md`.
 
 **Browser logins and flows**
 - Browser login requests: drive an installed Chrome or Edge through a login form (open, type, click, wait) and keep

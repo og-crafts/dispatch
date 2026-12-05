@@ -5,10 +5,10 @@ import type { Collection, Environment, Folder, HistoryEntry, HttpResponse, KV, L
 import { ASSISTANT_SPACE, DEFAULT_SPACE, type Space, bySort, defaultSettings, newCollection, newEnvironment, newFolder, newRequest, normalizeRequest, spaceOf, uid } from '../core/types'
 import { prepare } from '../core/prepare'
 import { CookieTransport, type Transport, defaultTransport, isDesktop } from '../core/transport'
-import { browserHook } from '../core/browserPipeline'
+import { browserHook, browserJar } from '../core/browserPipeline'
 import type { BrowserLauncher } from '../core/browser'
 import { desktopLauncher } from './desktopBrowser'
-import { CookieJars, type StoredCookie, cookieKey, jarKey } from '../core/cookies'
+import { CookieJars, type StoredCookie, jarKey } from '../core/cookies'
 import type { Workspace } from '../core/backup'
 import { deleteChats, sweepChats } from '../core/assistant/chats'
 import { type ApplyResult, type Change, type Kind, type Proposal, type Rec, canonical } from '../core/assistant/proposal'
@@ -198,7 +198,7 @@ export function useWorkspace(opts: WorkspaceOptions = {}) {
     const scripted = authPipeline(scriptPipeline({ engine, transport, sendOptions: sendOpts }), transport, sendOpts)
     // Browser login steps need a browser the app can start: the desktop app (or a launcher passed in, for tests).
     const launcher = opts.browserLauncher ?? (isDesktop() ? desktopLauncher : null)
-    const base: Pipeline = launcher ? { ...scripted, browser: browserHook(launcher, (ctx) => (transport instanceof CookieTransport ? transport.jar(cookieKey(ctx)) : null)) } : scripted
+    const base: Pipeline = launcher ? { ...scripted, browser: browserHook(launcher, transport instanceof CookieTransport ? browserJar(transport) : () => null) } : scripted
     return opts.extend ? opts.extend(base, transport) : base
   })
   const pipelineRef = useRef(pipeline)

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { acceptFrom, ignoreInstead, newComparison, orphanRules, pairKeyOf, planPairs, secretHits } from '../src/core/compare'
+import { acceptFrom, ignoreInstead, newComparison, normalizeComparison, orphanRules, pairKeyOf, planPairs, secretHits, type Comparison } from '../src/core/compare'
 import { DEFAULT_HEADER_IGNORES, type Classified } from '../src/core/jsonDiff'
 import { newCollection, newFolder, newRequest } from '../src/core/types'
 
@@ -95,4 +95,32 @@ describe('acceptFrom', () => {
     expect(acceptFrom(row({ kind: 'removed', path: 'items[id=4].zip' }), 'p', 'items')).toMatchObject({ accept: { change: 'removed', path: 'items[*].zip' } })
     expect(acceptFrom(row({ kind: 'body', path: '$body' }), 'p')).toMatchObject({ accept: { change: 'changed', path: '$body', any: true } })
   })
+})
+
+test('normalizeComparison drops rules and pairs it cannot use (a hand-edited file)', () => {
+  const c = normalizeComparison({ id: 'c', rules: [
+    { id: 'ok', pairKey: null, kind: 'ignore', path: 'a' },
+    { id: 'bad-path', pairKey: null, kind: 'ignore', path: '["a' },
+    { id: 'no-path', pairKey: null, kind: 'ignore' },
+    { id: 'acc', pairKey: 'p', kind: 'accept', accept: { change: 'changed', path: 'x', from: 1, to: 2 } },
+    { id: 'acc-bad', pairKey: 'p', kind: 'accept', accept: { change: 'nope', path: 'x' } },
+    { id: 'key', pairKey: null, kind: 'arrayKey', path: 'items', key: 'id' },
+    { id: 'key-bad', pairKey: null, kind: 'arrayKey', path: 'items' },
+    'junk', null,
+  ] as never, pairs: [
+    { id: 'p', old: { kind: 'request', requestId: 'r' }, new: { kind: 'payload', status: 200, headers: [], body: '{}' } },
+    { id: 'q', old: { kind: 'request', requestId: 'r' } },
+    { id: 'z', old: { kind: 'weird' }, new: { kind: 'request', requestId: 'r' } },
+  ] as never })
+  expect(c.rules.map((r) => r.id)).toEqual(['ok', 'acc', 'key'])
+  expect(c.pairs.map((p) => p.id)).toEqual(['p'])
+})
+
+test('normalizeComparison keeps broken headers, setup ids and scope out (they would crash a run or an import)', () => {
+  const c = normalizeComparison({ id: 'c', setup: [null, 'r1', 3] as unknown as string[], scope: { collectionId: 5 } as unknown as Comparison['scope'],
+    pairs: [{ id: 'p', old: { kind: 'payload', status: 200, headers: [null], body: '{}' }, new: { kind: 'request', requestId: 'r' } }] as unknown as Comparison['pairs'] })
+  expect(c.setup).toEqual(['r1'])
+  expect(c.scope).toBeNull()
+  expect(c.pairs).toEqual([])
+  expect(normalizeComparison({ id: 'd', scope: { collectionId: 'col', folderId: null } }).scope).toEqual({ collectionId: 'col', folderId: null })
 })

@@ -5,8 +5,11 @@
  * variables and (through `jarFor`) cookie jar, so a token the old side logs in with never reaches the new side.
  * Setup requests run first on each side, any method; other writes run only when allowed.
  */
-import { planPairs, type Comparison, type PlannedPair, type Side } from './compare'
-import { classify, diffPayloads, rulesFor, type Classified, type Payload, type Rule } from './jsonDiff'
+import { looksSecret, planPairs, type Comparison, type PlannedPair, type Side } from './compare'
+import { classify, diffPayloads, parsePath, rulesFor, type Classified, type DiffResult, type Json, type Payload, type Rule } from './jsonDiff'
+import { Redactor } from './mcpLogs'
+import { HIDDEN } from './mcpWorkspace'
+import { isSecretName } from './share'
 import { execute, isWriteMethod, sendOptions, type Pipeline, type RunContext } from './runtime'
 import type { Transport } from './transport'
 import { uid, type Collection, type Environment, type Folder, type HistoryEntry, type KV, type RequestDef, type Settings, type TestResult } from './types'
@@ -63,6 +66,9 @@ export interface CompareRunResult {
   startEnvironments: Record<SideName, KV[] | null>
   durationMs: number
   stopped: 'done' | 'cancelled'
+  /** Every secret value either side held during the run (secret or secret-named variables, including ones a login
+   * set), for hiding them in reports. */
+  secrets: string[]
 }
 
 const failedTests = (s: SideResult) => s.tests.some((t) => !t.passed)
@@ -78,11 +84,25 @@ export function pairState(r: Pick<PairResult, 'old' | 'new' | 'differences' | 's
   return 'matches'
 }
 
+/** The raw diff of two payloads, kept per payload pair and list keys: a rule change re-runs only `classify`
+ * (parsing and diffing a large payload again on every Accept would freeze the screen). */
+const diffs = new WeakMap<Payload, WeakMap<Payload, { keys: string; d: DiffResult }>>()
+function cachedDiff(oldP: Payload, newP: Payload, keys: Record<string, string>): DiffResult {
+  const sig = JSON.stringify(Object.entries(keys).sort())
+  let inner = diffs.get(oldP)
+  if (!inner) diffs.set(oldP, (inner = new WeakMap()))
+  const hit = inner.get(newP)
+  if (hit && hit.keys === sig) return hit.d
+  const d = diffPayloads(oldP, newP, keys)
+  inner.set(newP, { keys: sig, d })
+  return d
+}
+
 /** Diffs a pair's two payloads under the rules that apply to it. */
 function diffPair(oldP: Payload, newP: Payload, all: Rule[], key: string) {
   const rules = rulesFor(all, key)
   const keys = Object.fromEntries(rules.flatMap((x) => (x.kind === 'arrayKey' ? [[x.path, x.key] as const] : [])))
-  const d = diffPayloads(oldP, newP, keys)
+  const d = cachedDiff(oldP, newP, keys)
   return { differences: classify(d, oldP, newP, rules), truncated: d.truncated, notes: d.notes }
 }
 
@@ -101,10 +121,10 @@ const blank = (skipped: SideResult['skipped'] = null, error: string | null = nul
 
 const fromResponse = (r: { status: number; headers: [string, string][]; body: string }): Payload => ({ status: r.status, headers: r.headers, body: r.body })
 
-export async function runComparison(cfg: CompareRunConfig, transport: Transport, pipeline: Pipeline, hooks: { onPair?: (r: PairResult, done: number, total: number) => void; signal?: AbortSignal } = {}): Promise<CompareRunResult> {
+export async function runComparison(cfg: CompareRunConfig, transport: Transport, pipeline: Pipeline, hooks: { onPair?: (r: PairResult, done: number, total: number, secrets: string[]) => void; signal?: AbortSignal } = {}): Promise<CompareRunResult> {
   const started = Date.now()
   const c = cfg.comparison
-  const result: CompareRunResult = { pairs: [], error: null, setupFailed: { old: false, new: false }, finalEnvironments: { old: null, new: null }, startEnvironments: { old: null, new: null }, durationMs: 0, stopped: 'done' }
+  const result: CompareRunResult = { pairs: [], error: null, setupFailed: { old: false, new: false }, finalEnvironments: { old: null, new: null }, startEnvironments: { old: null, new: null }, durationMs: 0, stopped: 'done', secrets: [] }
   const run = uid()
   const jarFor = cfg.jarFor ?? ((side: SideName) => `compare:${run}:${side}`)
   const envOf = (id: string | null) => (id ? cfg.environments.find((e) => e.id === id) : null)
@@ -116,6 +136,16 @@ export async function runComparison(cfg: CompareRunConfig, transport: Transport,
     new: { environment: structuredClone(envOf(c.newEnvId) ?? null), collections: new Map(cfg.collections.map((x) => [x.id, structuredClone(x)])), globals: structuredClone(cfg.globals), locals: new Map() },
   }
   const byId = new Map(cfg.requests.map((r) => [r.id, r]))
+  const secret = (v: KV) => !!v.value && (!!v.secret || isSecretName(v.key))
+  const held = new Set<string>()
+  /** Collects the secret values both sides hold now (a login may have just set one). */
+  const secretsNow = () => {
+    for (const s of [state.old, state.new]) {
+      for (const v of [...(s.environment?.variables ?? []), ...[...s.collections.values()].flatMap((x) => x.variables), ...s.globals]) if (secret(v)) held.add(v.value)
+      for (const [k, v] of s.locals) if (v && isSecretName(k)) held.add(v)
+    }
+    return [...held]
+  }
 
   let plan = planPairs(c, cfg)
   if (cfg.only) { const only = new Set(cfg.only); plan = plan.filter((p) => p.setup || only.has(p.key)) }
@@ -169,12 +199,13 @@ export async function runComparison(cfg: CompareRunConfig, transport: Transport,
     if (hooks.signal?.aborted) { result.stopped = 'cancelled'; break }
     const r = await runPair(p)
     result.pairs.push(r)
-    hooks.onPair?.(r, result.pairs.length, plan.length)
+    hooks.onPair?.(r, result.pairs.length, plan.length, secretsNow())
   }
   if (hooks.signal?.aborted && result.pairs.length < plan.length) result.stopped = 'cancelled'
   if (!(c.oldEnvId && c.oldEnvId === c.newEnvId)) result.finalEnvironments = { old: state.old.environment?.variables ?? null, new: state.new.environment?.variables ?? null }
   result.startEnvironments = { old: envOf(c.oldEnvId)?.variables ?? null, new: envOf(c.newEnvId)?.variables ?? null }
   result.durationMs = Date.now() - started
+  result.secrets = secretsNow()
   return result
 
   async function runPair(p: PlannedPair): Promise<PairResult> {
@@ -195,4 +226,123 @@ export async function runComparison(cfg: CompareRunConfig, transport: Transport,
     if (oldR.payload && newR.payload && !oldR.skipped && !newR.skipped) Object.assign(out, diffPair(oldR.payload, newR.payload, c.rules, p.key))
     return { ...out, state: pairState(out) }
   }
+}
+
+// ---------- words and reports (the report screen and the CLI) ----------
+
+const SKIPPED: Record<NonNullable<SideResult['skipped']>, string> = { writes: 'writes off', missing: 'missing', 'setup-failed': 'setup failed', script: 'skipped by its script' }
+
+const sideStatus = (s: SideResult) => s.skipped ? SKIPPED[s.skipped] : s.error ? 'error' : s.tests.some((t) => !t.passed) ? 'test failed' : s.payload ? String(s.payload.status) : '—'
+
+/** What a pair's result says, in a few words: "matches", "2 new", "skipped (writes off)", "old 200 · new 401". */
+export function pairStateText(r: PairResult): string {
+  switch (r.state) {
+    case 'setup-ok': case 'setup-failed': return `old ${sideStatus(r.old)} · new ${sideStatus(r.new)}`
+    case 'matches': return 'matches'
+    case 'expected': return 'expected only'
+    case 'new': return `${r.differences.filter((d) => d.state === 'new').length} new`
+    case 'skipped': return `skipped (${SKIPPED[(r.old.skipped ?? r.new.skipped)!]})`
+    case 'error': return 'error'
+  }
+}
+
+/** What reports leave out: values that look like secrets, and these known secret values wherever they appear (the
+ * CLI passes every secret variable's value). */
+export interface ReportOptions { known?: Iterable<string> }
+
+type Scrub = { value: (path: string, v: Json | undefined, also?: string) => Json | undefined; path: (p: string) => string; text: (s: string) => string }
+
+/** A path that leads into a secret: any field on the way named like one (`session.id`, `credentials[0].value`),
+ * or a list item picked by a secret-named key. */
+function secretPath(path: string): boolean {
+  return parsePath(path).some((s) => (typeof s === 'string' ? isSecretName(s) : typeof s === 'object' && isSecretName(s.key)))
+}
+
+/** Hides secrets in a difference: values on a secret path or under a secret-named field whole (at any depth), token
+ * patterns and known values inside strings, and the parts of a path that are secrets themselves (an item's
+ * `[token=…]`, a map keyed by an API key). */
+function scrubber(o: ReportOptions = {}): Scrub {
+  const red = new Redactor(o.known ?? [])
+  const leaf = (key: string | null, x: Json): Json => (looksSecret(key, x) ? HIDDEN : typeof x === 'string' ? red.text(x) : x)
+  const walk = (x: Json, key: string | null): Json => {
+    if (x === null || typeof x !== 'object') return leaf(key, x)
+    if (Array.isArray(x)) return x.map((y) => walk(y, key)) // items keep their list's name
+    return Object.fromEntries(Object.entries(x).map(([k, y]) => [k, isSecretName(k) && y !== null ? HIDDEN : walk(y, k)]))
+  }
+  const path = (p: string) => red.text(p
+    .replace(/\[([^=\]]+)=((?:[^\]"]|"(?:[^"\\]|\\.)*")*)\]/g, (m, k: string) => (isSecretName(k) ? `[${k}=${HIDDEN}]` : m))
+    .split('.').map((seg) => (seg && looksSecret(null, seg.replace(/\[.*$/, '')) ? HIDDEN : seg)).join('.'))
+  return {
+    text: (t) => red.text(t),
+    path,
+    value: (p, v, also) => {
+      if (v === undefined || v === null) return v
+      if (secretPath(p) || (also !== undefined && secretPath(also))) return HIDDEN
+      const last = parsePath(p).filter((x): x is string => typeof x === 'string').at(-1) ?? null
+      return walk(v, last)
+    },
+  }
+}
+
+/** Text (an error, a URL) with token patterns and known secret values hidden. */
+export const scrubText = (s: string, o?: ReportOptions): string => scrubber(o).text(s)
+
+const cut = (v: unknown) => { const s = v === undefined ? '(missing)' : JSON.stringify(v); return s.length > 80 ? `${s.slice(0, 79)}…` : s }
+
+function lineWith(d: Classified, x: Scrub): string {
+  const v = (y: Json | undefined) => cut(x.value(d.path, y))
+  const at = x.path(d.path)
+  switch (d.kind) {
+    case 'renamed': return `${at} → ${x.path(d.to ?? '')} (renamed)`
+    case 'body': return `${at}: the bodies differ`
+    case 'added': return `${at}: (missing) → ${v(d.new)}`
+    case 'removed': return `${at}: ${v(d.old)} → (missing)`
+    default: return `${at}: ${v(d.old)} → ${v(d.new)}`
+  }
+}
+
+/** One difference as a line: `path: old → new`, values cut to 80 characters and secrets hidden. */
+export function differenceLine(d: Classified, o?: ReportOptions): string {
+  return lineWith(d, scrubber(o))
+}
+
+/** Why a pair's sides failed, for reports. */
+const errorText = (r: PairResult) => [r.old.error && `old: ${r.old.error}`, r.new.error && `new: ${r.new.error}`].filter(Boolean).join('; ') || 'no response'
+
+/** A JSON report without payloads (they can be large and may hold secrets). Ignored differences carry no values
+ * (that is where cookies and session tokens end up); the others have secrets hidden. */
+export function compareToJson(r: CompareRunResult, name: string, o?: ReportOptions): string {
+  const x = scrubber(o)
+  const side = (s: SideResult) => ({ method: s.method, url: x.text(s.url), status: s.payload?.status ?? null, timeMs: s.timeMs, error: s.error && x.text(s.error), skipped: s.skipped,
+    tests: s.tests.map((t) => ({ ...t, error: t.error && x.text(t.error) })) })
+  const diff = ({ lines: _l, old, new: nw, ...raw }: Classified) => {
+    const d = { ...raw, path: x.path(raw.path), ...(raw.to !== undefined && { to: x.path(raw.to) }) }
+    return d.state === 'ignored' ? d : { ...d, ...(old !== undefined && { old: x.value(raw.path, old, raw.to) }), ...(nw !== undefined && { new: x.value(raw.path, nw, raw.to) }) }
+  }
+  return JSON.stringify({
+    name, durationMs: r.durationMs, stopped: r.stopped, error: r.error, setupFailed: r.setupFailed,
+    pairs: r.pairs.map((p) => ({ key: p.key, name: p.name, path: p.path, setup: p.setup, explicit: p.explicit, state: p.state, summary: pairStateText(p), old: side(p.old), new: side(p.new),
+      differences: p.differences.map(diff), truncated: p.truncated, notes: p.notes.map(x.path) })),
+  }, null, 2)
+}
+
+const xml = (s: string) => s.replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' })[c]!)
+
+/** JUnit: one test case per pair; new differences and failed setup are failures, errors are errors. */
+export function compareToJUnit(r: CompareRunResult, name: string, o?: ReportOptions): string {
+  const x = scrubber(o)
+  const cases = r.pairs.map((p) => {
+    const time = (((p.old.timeMs ?? 0) + (p.new.timeMs ?? 0)) / 1000).toFixed(3)
+    const fresh = p.differences.filter((d) => d.state === 'new')
+    const inner = p.state === 'new' ? `<failure message="${fresh.length} new difference${fresh.length === 1 ? '' : 's'}">${xml(fresh.map((d) => lineWith(d, x)).join('\n'))}</failure>`
+      : p.state === 'setup-failed' ? `<failure message="setup failed">${xml(pairStateText(p))}</failure>`
+        : p.state === 'error' ? `<error message="${xml(x.text(errorText(p)))}"/>`
+          : p.state === 'skipped' ? `<skipped message="${xml(SKIPPED[(p.old.skipped ?? p.new.skipped)!])}"/>` : ''
+    return `    <testcase name="${xml(p.setup ? `Setup: ${p.name}` : p.name)}" classname="${xml(p.path || name)}" time="${time}">${inner}</testcase>`
+  })
+  const failures = r.pairs.filter((p) => p.state === 'new' || p.state === 'setup-failed').length
+  const errors = r.pairs.filter((p) => p.state === 'error').length + (r.error ? 1 : 0)
+  const skipped = r.pairs.filter((p) => p.state === 'skipped').length
+  const head = `tests="${r.pairs.length}" failures="${failures}" errors="${errors}" skipped="${skipped}" time="${(r.durationMs / 1000).toFixed(3)}"`
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="${xml(name)}" ${head}>\n  <testsuite name="${xml(name)}" ${head}>\n${cases.join('\n')}${r.error ? `\n    <testcase name="comparison" classname="${xml(name)}" time="0"><error message="${xml(r.error)}"/></testcase>` : ''}\n  </testsuite>\n</testsuites>\n`
 }

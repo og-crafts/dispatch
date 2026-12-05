@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { newComparison, pairKeyOf, type Comparison } from '../src/core/compare'
-import { isWrite, reclassifyPair, runComparison, type CompareRunConfig, type PairResult } from '../src/core/compareRun'
+import { compareToJson, compareToJUnit, differenceLine, isWrite, reclassifyPair, runComparison, type CompareRunConfig, type PairResult } from '../src/core/compareRun'
 import { InlineEngine, scriptPipeline } from '../src/core/scriptPipeline'
 import { CookieTransport, type SendOptions, type Transport } from '../src/core/transport'
 import { CookieJars } from '../src/core/cookies'
@@ -256,5 +256,45 @@ describe('reclassifyPair', () => {
     expect(reclassifyPair(skipped, [])).toBe(skipped)
     const setup: PairResult = { ...base, setup: true, state: 'setup-ok' }
     expect(reclassifyPair(setup, [])).toBe(setup)
+  })
+})
+
+describe('reports keep secrets out', () => {
+  const side = (headers: [string, string][], body: string) => ({ payload: { status: 200, headers, body }, timeMs: 1, error: null, skipped: null, tests: [], url: '', method: 'GET' })
+  const pair = (): PairResult => reclassifyPair({ key: 'p', name: 'Login', path: 'Auth', setup: false, explicit: true,
+    old: side([['Set-Cookie', 'sid=OLDSESSION123']], '{"access_token":"tokOLD1234567","name":"Ann","note":"pw hunter22secret","profile":{"apiKey":"keyOLD99999"}}'),
+    new: side([['Set-Cookie', 'sid=NEWSESSION456']], '{"access_token":"tokNEW7654321","name":"Bo","note":"pw hunter33secret","profile":{"apiKey":"keyNEW88888"}}'),
+    differences: [], truncated: 0, notes: [], state: 'matches' }, newComparison('X').rules)
+  it('JSON, JUnit and the console lines hide secret values; ignored differences carry no values', () => {
+    const p = pair()
+    expect(p.differences.find((d) => d.path === '$headers.set-cookie')!.state).toBe('ignored')
+    const result = { pairs: [p], error: null, setupFailed: { old: false, new: false }, finalEnvironments: { old: null, new: null }, startEnvironments: { old: null, new: null }, durationMs: 1, stopped: 'done' as const, secrets: [] }
+    const known = ['hunter22secret', 'hunter33secret']
+    const texts = [compareToJson(result, 'X', { known }), compareToJUnit(result, 'X', { known }), ...p.differences.map((d) => differenceLine(d, { known }))]
+    for (const t of texts) for (const secret of ['OLDSESSION123', 'NEWSESSION456', 'tokOLD1234567', 'tokNEW7654321', 'hunter22secret', 'hunter33secret', 'keyOLD99999', 'keyNEW88888']) expect(t).not.toContain(secret)
+    expect(texts[0]).toContain('"Ann"'); expect(texts[1]).toContain('Ann')
+    const ignored = JSON.parse(texts[0]).pairs[0].differences.find((d: { path: string }) => d.path === '$headers.set-cookie')
+    expect(ignored).toEqual({ path: '$headers.set-cookie', kind: 'changed', state: 'ignored', ruleId: expect.any(String) })
+  })
+  it('hides secrets in paths, under any secret-named parent, inside objects and across renames', () => {
+    const rules = [...newComparison('X').rules, { id: 'k', pairKey: null, kind: 'arrayKey' as const, path: 'sessions', key: 'token' }, { id: 'i', pairKey: null, kind: 'ignore' as const, path: 'sessions[token=tokIGN0987654].n' }]
+    const p = reclassifyPair({ key: 'p', name: 'Me', path: 'Auth', setup: false, explicit: true,
+      old: side([], JSON.stringify({ sessions: [{ token: 'tokOLD12345', n: 1 }, { token: 'tokIGN0987654', n: 1 }], session: { id: 'aaaaaaaa1' }, credentials: [{ value: 'olds3cretval' }], auth: null, a: { k: 'hunter2hunter2' }, name: 'Ann' })),
+      new: side([], JSON.stringify({ sessions: [{ token: 'tokOLD12345', n: 2 }, { token: 'tokIGN0987654', n: 2 }], session: { id: 'bbbbbbbb2' }, credentials: [{ value: 'news3cretval' }], auth: { tokens: ['opaqueRefresh99'] }, password: { k: 'hunter2hunter2' }, name: 'Bo' })),
+      differences: [], truncated: 0, notes: [], state: 'matches' }, rules)
+    expect(p.differences.some((d) => d.kind === 'renamed' && d.to === 'password')).toBe(true)
+    const result = { pairs: [p], error: null, setupFailed: { old: false, new: false }, finalEnvironments: { old: null, new: null }, startEnvironments: { old: null, new: null }, durationMs: 1, stopped: 'done' as const, secrets: [] }
+    const texts = [compareToJson(result, 'X'), compareToJUnit(result, 'X'), ...p.differences.map((d) => differenceLine(d))]
+    for (const t of texts) for (const secret of ['tokOLD12345', 'tokIGN0987654', 'aaaaaaaa1', 'bbbbbbbb2', 'olds3cretval', 'news3cretval', 'opaqueRefresh99', 'hunter2hunter2']) expect(t).not.toContain(secret)
+    expect(texts[0]).toContain('"Bo"') // ordinary values stay readable
+  })
+  it('rating again after a rule change re-uses the diff (no parsing again)', () => {
+    const p = pair()
+    const spy = vi.spyOn(JSON, 'parse')
+    try {
+      const again = reclassifyPair(p, [...newComparison('X').rules, { id: 'i', pairKey: null, kind: 'ignore', path: 'name' }])
+      expect(again.differences.find((d) => d.path === 'name')!.state).toBe('ignored')
+      expect(spy).not.toHaveBeenCalled()
+    } finally { spy.mockRestore() }
   })
 })
