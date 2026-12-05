@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { Comparison, ExplicitPair, PlannedPair, Side } from '../core/compare'
+import { scopeProblem, type Comparison, type ExplicitPair, type PlannedPair, type Side } from '../core/compare'
 import { pairStateText, type PairResult } from '../core/compareRun'
 import { uid } from '../core/types'
 import { writesWarning } from './CompareSettings'
@@ -93,6 +93,7 @@ export function CompareReport({ ws, comparison: c, plan, results, run, onRun, on
         </span>}
       </div>
       {c.allowWrites && <p className="compareNotice small">{writesWarning(ws, c)}</p>}
+      {scopeProblem(c, { collections: ws.allCollections, folders: ws.folders }) && <p className="compareNotice small" role="alert">{scopeProblem(c, { collections: ws.allCollections, folders: ws.folders })}</p>}
       {run.error && <p className="compareNotice small" role="alert">{run.error}</p>}
       {(['old', 'new'] as const).filter((s) => run.setupFailed[s]).map((s) => (
         <p key={s} className="compareNotice small" role="alert">Setup failed on the {s} side, so its pairs were not sent. Open the setup request to see why.</p>

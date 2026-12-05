@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { acceptFrom, ignoreInstead, newComparison, normalizeComparison, orphanRules, pairKeyOf, planPairs, secretHits, type Comparison } from '../src/core/compare'
+import { acceptFrom, ignoreInstead, newComparison, normalizeComparison, orphanRules, pairKeyOf, planPairs, scopeProblem, secretHits, type Comparison } from '../src/core/compare'
 import { DEFAULT_HEADER_IGNORES, type Classified } from '../src/core/jsonDiff'
 import { newCollection, newFolder, newRequest } from '../src/core/types'
 
@@ -39,6 +39,15 @@ describe('planPairs', () => {
     const pair = { id: 'p2', old: { kind: 'request' as const, requestId: out.id }, new: { kind: 'request' as const, requestId: b2.id } }
     expect(planPairs(newComparison('M', { scope: { collectionId: col.id, folderId: f.id }, pairs: [pair] }), w).map((x) => x.key)).toEqual([pairKeyOf(b.id), 'p2'])
     expect(planPairs(newComparison('M', { pairs: [pair] }), w).map((x) => x.key)).toEqual(['p2'])
+  })
+  test('a deleted folder runs nothing from the scope (not the whole collection), and says why', () => {
+    const { col, f, w } = world()
+    const gone = newComparison('M', { scope: { collectionId: col.id, folderId: 'deleted-folder' } })
+    expect(planPairs(gone, w)).toEqual([])
+    expect(scopeProblem(gone, w)).toBe('The folder this comparison runs was deleted. Pick another one in Settings.')
+    expect(scopeProblem(newComparison('M', { scope: { collectionId: 'deleted', folderId: null } }), w)).toBe('The collection this comparison runs was deleted. Pick another one in Settings.')
+    expect(scopeProblem(newComparison('M', { scope: { collectionId: col.id, folderId: f.id } }), w)).toBeNull()
+    expect(scopeProblem(newComparison('M'), w)).toBeNull()
   })
   test('skips non-HTTP protocols', () => {
     const { col, w } = world()
@@ -123,4 +132,11 @@ test('normalizeComparison keeps broken headers, setup ids and scope out (they wo
   expect(c.scope).toBeNull()
   expect(c.pairs).toEqual([])
   expect(normalizeComparison({ id: 'd', scope: { collectionId: 'col', folderId: null } }).scope).toEqual({ collectionId: 'col', folderId: null })
+})
+
+test('an accepted rename without a target is kept as a removal, not dropped on the next load', () => {
+  const r = acceptFrom({ path: 'a', kind: 'renamed', state: 'new' } as Classified, null)
+  const c = normalizeComparison({ id: 'c', rules: [r] })
+  expect(c.rules).toHaveLength(1)
+  expect(c.rules[0]).toMatchObject({ kind: 'accept', accept: { change: 'removed', path: 'a' } })
 })

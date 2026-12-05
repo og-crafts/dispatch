@@ -58,7 +58,11 @@ A row's ⋯ menu:
 
 The old side and the new side never share anything during a run: each has its own copy of the environment,
 collection variables and globals, and its own cookie jar (started from that environment's cookies). A token the old
-side logs in with never reaches the new side.
+side logs in with never reaches the new side. An OAuth 2 token that a side refreshes while sending (on a request,
+folder or collection) stays with that side for the rest of the run, so a refresh token that the server replaces on
+each use isn't spent twice by one side. (Both sides start from the same stored token, so with a single token server
+that rotates refresh tokens, give each side its own refresh token through its environment.) Tokens refreshed this way aren't saved after the run (the two sides would each have their
+own); the next ordinary send refreshes again.
 
 After the run, each side's environment variables are saved to its own environment (so a refreshed token is kept).
 When both sides use the same environment, nothing is saved, because the two would overwrite each other.
@@ -66,7 +70,7 @@ When both sides use the same environment, nothing is saved, because the two woul
 ## Writes are off by default
 
 A comparison sends GET and HEAD only. Pairs with POST, PUT, PATCH or DELETE (and browser logins) are listed as
-*skipped (writes off)*. Turn on **Also run POST, PUT, PATCH and DELETE** in Settings only when changing data is fine:
+*skipped (writes off)*. Turn on **Also run POST, PUT, PATCH, DELETE and browser logins** in Settings only when changing data is fine:
 the warning names both environments, and the report repeats it. Setup requests always run.
 
 ## Secrets
@@ -80,7 +84,7 @@ token), a notice offers **Ignore this path instead**, which removes the value an
 ```
 dispatch-run compare <file|folder> [options]
       --comparison <name>      comparison to run (default: the only/first one)
-      --allow-writes           also run POST, PUT, PATCH and DELETE pairs (they change data on both sides)
+      --allow-writes           also run POST, PUT, PATCH, DELETE and browser-login pairs (they change data on both sides)
   -g, --globals <file>         Postman globals or Dispatch backup with globals
       --env-var <key=value>    set a variable on both sides (repeatable)
   -k, --insecure               accept self-signed TLS certificates
@@ -101,9 +105,11 @@ folder's encrypted secrets file as for other commands.
 Output: one line per pair with its state, then each new difference as `path: old → new` (values cut to 80
 characters). Secrets never reach the output or the reports: values of fields and headers named like secrets
 (`token`, `cookie`, `authorization`, …), anything that looks like a token, and the value of every secret variable,
-including one a setup login set during the run, show as `<hidden>`. Ignored differences are listed without their
+including one a setup login set during the run (also variables named like `authHeader`, `jwt` or `sid`, and whatever a
+request was sent with: its auth credentials, an API key sent in the query, its `Authorization` header), show as `<hidden>`, as do `?key=`, `?code=` and `?sig=` values in
+URLs. Variables whose names end in `Url`, `Uri`, `Endpoint` or `Host` hold addresses and aren't hidden. Ignored differences are listed without their
 values. Exit code: **0** when every pair matches or differs only as expected (skipped pairs don't fail the
-run), **1** for new differences, errors or a failed setup, **2** for usage errors such as an unknown comparison
+run), **1** for new differences, errors, a failed setup or a deleted collection or folder in the scope, **2** for usage errors such as an unknown comparison
 name.
 
 ```yaml

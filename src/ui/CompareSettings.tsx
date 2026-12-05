@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ignoreInstead, orphanRules, secretHits, type Comparison, type PlannedPair } from '../core/compare'
+import { ignoreInstead, orphanRules, scopeProblem, secretHits, type Comparison, type PlannedPair } from '../core/compare'
 import { uid } from '../core/types'
 import { isValidPath, type Rule } from '../core/jsonDiff'
 import type { WorkspaceApi } from './useWorkspace'
@@ -24,7 +24,7 @@ const envName = (ws: WorkspaceApi, id: string | null) => (id ? ws.allEnvironment
 /** The line shown wherever writes are on: what they can do, and where. */
 export function writesWarning(ws: WorkspaceApi, c: Comparison): string {
   const a = envName(ws, c.oldEnvId), b = envName(ws, c.newEnvId)
-  return `POST, PUT, PATCH and DELETE will create, change or delete data on ${a === b ? a : `${a} and on ${b}`}.`
+  return `POST, PUT, PATCH, DELETE and browser logins will create, change or delete data on ${a === b ? a : `${a} and on ${b}`}.`
 }
 
 /** One side's environment; an environment that's gone stays shown until another is picked. */
@@ -67,19 +67,22 @@ export function CompareSettings({ ws, c, plan, envs }: { ws: WorkspaceApi; c: Co
           <label className="field">Requests to compare
             <select aria-label="Scope" value={c.scope?.collectionId ?? ''} onChange={(e) => save({ ...c, scope: e.target.value ? { collectionId: e.target.value, folderId: null } : null })}>
               <option value="">Only the pairs listed</option>
+              {c.scope && !ws.allCollections.some((x) => x.id === c.scope!.collectionId) && <option value={c.scope.collectionId}>(deleted collection)</option>}
               {ws.collections.map((x) => <option key={x.id} value={x.id}>Every request in {x.name}</option>)}
             </select>
           </label>
-          {c.scope && !!folders.length && <label className="field">Folder
+          {c.scope && (!!folders.length || !!c.scope.folderId) && <label className="field">Folder
             <select aria-label="Folder" value={c.scope.folderId ?? ''} onChange={(e) => save({ ...c, scope: { collectionId: c.scope!.collectionId, folderId: e.target.value || null } })}>
               <option value="">Whole collection</option>
+              {c.scope.folderId && !folders.some((f) => f.id === c.scope!.folderId) && <option value={c.scope.folderId}>(deleted folder)</option>}
               {folders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
             </select>
           </label>}
         </div>
+        {scopeProblem(c, { collections: ws.allCollections, folders: ws.folders }) && <p className="compareNotice small">{scopeProblem(c, { collections: ws.allCollections, folders: ws.folders })}</p>}
         <label className="check">
           <input type="checkbox" checked={c.allowWrites} onChange={(e) => save({ ...c, allowWrites: e.target.checked })} />
-          Also run POST, PUT, PATCH and DELETE
+          Also run POST, PUT, PATCH, DELETE and browser logins
         </label>
         {c.allowWrites ? <p className="compareNotice small">{writesWarning(ws, c)}</p>
           : <p className="muted small">Off: pairs that would write are listed as skipped. Setup requests always run.</p>}

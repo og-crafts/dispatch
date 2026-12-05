@@ -17,8 +17,7 @@ import { runLoad, samplesCsv, verdict } from '../core/load'
 import { InlineEngine, scriptPipeline } from '../core/scriptPipeline'
 import { CookieTransport, FetchTransport } from '../core/transport'
 import { CookieJar } from '../core/cookies'
-import { compareToJUnit, compareToJson, differenceLine, pairStateText, runComparison, scrubText } from '../core/compareRun'
-import { isSecretName } from '../core/share'
+import { compareToJUnit, compareToJson, differenceLine, heldName, pairStateText, runComparison, scrubText } from '../core/compareRun'
 import { authPipeline } from '../core/auth'
 import { browserHook, browserJar } from '../core/browserPipeline'
 import { nodeLauncher } from '../node/browserLauncher'
@@ -82,7 +81,7 @@ Flow options (also -e, -g, --env-var, -k, --timeout, --json from above):
 
 Compare options (also -g, --env-var, -k, --timeout, --json, --junit from above):
       --comparison <name>      comparison to run (default: the only/first one)
-      --allow-writes           also run POST, PUT, PATCH and DELETE pairs (they change data on both sides)
+      --allow-writes           also run POST, PUT, PATCH, DELETE and browser-login pairs (they change data on both sides)
 
 Secrets in CI (workspace and collection folders keep secret values out of the files):
   DISPATCH_SECRET_<KEY>        fills the secret variable <key> (environments and collection variables). The name is
@@ -322,11 +321,11 @@ async function main(argv: string[]): Promise<number> {
     const envName = (id: string | null) => (id ? ws.environments.find((e) => e.id === id)?.name ?? '(deleted environment)' : 'no environment')
     const allowWrites = !!opts['allow-writes']
     // Secret values (filled from DISPATCH_SECRET_*) never reach the console or the reports.
-    const known = [...environments.flatMap((e) => e.variables), ...ws.collections.flatMap((c) => c.variables ?? []), ...globals].filter((v) => v.secret || isSecretName(v.key)).map((v) => v.value).filter(Boolean)
+    const known = [...environments.flatMap((e) => e.variables), ...ws.collections.flatMap((c) => c.variables ?? []), ...globals].filter((v) => v.secret || heldName(v.key)).map((v) => v.value).filter(Boolean)
     const ro = { known: new Set(known) }
     const learn = (xs: string[]) => { for (const x of xs) ro.known.add(x) }
     console.log(bold(`Comparison: ${cmp.name}`), dim(`old: ${envName(cmp.oldEnvId)}, new: ${envName(cmp.newEnvId)}`))
-    if (allowWrites) console.log(yellow(`POST, PUT, PATCH and DELETE will create, change or delete data on ${envName(cmp.oldEnvId)}${cmp.oldEnvId === cmp.newEnvId ? '' : ` and on ${envName(cmp.newEnvId)}`}.`))
+    if (allowWrites) console.log(yellow(`POST, PUT, PATCH, DELETE and browser logins will create, change or delete data on ${envName(cmp.oldEnvId)}${cmp.oldEnvId === cmp.newEnvId ? '' : ` and on ${envName(cmp.newEnvId)}`}.`))
     const r = await runComparison({ comparison: cmp, collections: ws.collections, folders: ws.folders, requests: ws.requests, environments, globals, settings, allowWrites }, transport, pipeline, {
       onPair: (p, _done, _total, secrets) => {
         learn(secrets)

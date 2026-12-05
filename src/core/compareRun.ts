@@ -5,18 +5,25 @@
  * variables and (through `jarFor`) cookie jar, so a token the old side logs in with never reaches the new side.
  * Setup requests run first on each side, any method; other writes run only when allowed.
  */
-import { looksSecret, planPairs, type Comparison, type PlannedPair, type Side } from './compare'
+import { looksSecret, planPairs, scopeProblem, type Comparison, type PlannedPair, type Side } from './compare'
 import { classify, diffPayloads, parsePath, rulesFor, type Classified, type DiffResult, type Json, type Payload, type Rule } from './jsonDiff'
 import { Redactor } from './mcpLogs'
-import { HIDDEN } from './mcpWorkspace'
+import { AUTH_SECRETS, HIDDEN } from './mcpWorkspace'
 import { isSecretName } from './share'
-import { execute, isWriteMethod, sendOptions, type Pipeline, type RunContext } from './runtime'
+import { execute, folderChain, isWriteMethod, prepareContext, sendOptions, type Pipeline, type RunContext } from './runtime'
+import { fillAuth } from './auth'
+import { effectiveAuth, scopeFor } from './prepare'
+import { interpolate } from './vars'
 import type { Transport } from './transport'
-import { uid, type Collection, type Environment, type Folder, type HistoryEntry, type KV, type RequestDef, type Settings, type TestResult } from './types'
+import { uid, type Auth, type Collection, type Environment, type Folder, type HistoryEntry, type KV, type RequestDef, type Settings, type TestResult } from './types'
 
 export type SideName = 'old' | 'new'
 
 export const isWrite = isWriteMethod
+
+/** Whether sending this request counts as a write while writes are off: POST, PUT, PATCH, DELETE, and anything that
+ * isn't plain HTTP (a browser login fills in forms and presses buttons). */
+export const sendsWrite = (r: RequestDef | undefined): boolean => !!r && (r.protocol === 'http' ? isWrite(r.method) : true)
 
 export interface SideResult {
   payload: Payload | null
@@ -114,7 +121,11 @@ export function reclassifyPair(p: PairResult, rules: Rule[]): PairResult {
   return { ...out, state: pairState(out) }
 }
 
-interface SideState { environment: Environment | null; collections: Map<string, Collection>; globals: KV[]; locals: Map<string, string> }
+/** What one side has during a run: its own copies, so nothing it sets or refreshes reaches the other side. OAuth
+ * tokens refreshed while sending stay with the side (folders and collections in their copies, a request's in
+ * `requestAuth`), so a side doesn't spend a rotating refresh token twice. Both sides still start from the same stored
+ * token: with one token server and a rotating refresh token, the second side's refresh can be refused. */
+interface SideState { environment: Environment | null; collections: Map<string, Collection>; folders: Folder[]; requestAuth: Map<string, Partial<Auth>>; globals: KV[]; locals: Map<string, string> }
 
 const blank = (skipped: SideResult['skipped'] = null, error: string | null = null): SideResult =>
   ({ payload: null, timeMs: null, error, skipped, tests: [], url: '', method: '' })
@@ -132,37 +143,68 @@ export async function runComparison(cfg: CompareRunConfig, transport: Transport,
     if (id && !envOf(id)) { result.error = `The environment of the ${side} side no longer exists. Pick another one for this comparison.`; return result }
   }
   const state: Record<SideName, SideState> = {
-    old: { environment: structuredClone(envOf(c.oldEnvId) ?? null), collections: new Map(cfg.collections.map((x) => [x.id, structuredClone(x)])), globals: structuredClone(cfg.globals), locals: new Map() },
-    new: { environment: structuredClone(envOf(c.newEnvId) ?? null), collections: new Map(cfg.collections.map((x) => [x.id, structuredClone(x)])), globals: structuredClone(cfg.globals), locals: new Map() },
+    old: { environment: structuredClone(envOf(c.oldEnvId) ?? null), collections: new Map(cfg.collections.map((x) => [x.id, structuredClone(x)])), folders: structuredClone(cfg.folders), requestAuth: new Map(), globals: structuredClone(cfg.globals), locals: new Map() },
+    new: { environment: structuredClone(envOf(c.newEnvId) ?? null), collections: new Map(cfg.collections.map((x) => [x.id, structuredClone(x)])), folders: structuredClone(cfg.folders), requestAuth: new Map(), globals: structuredClone(cfg.globals), locals: new Map() },
   }
   const byId = new Map(cfg.requests.map((r) => [r.id, r]))
-  const secret = (v: KV) => !!v.value && (!!v.secret || isSecretName(v.key))
+  const secret = (v: KV) => !!v.value && (!!v.secret || heldName(v.key))
   const held = new Set<string>()
   /** Collects the secret values both sides hold now (a login may have just set one). */
   const secretsNow = () => {
     for (const s of [state.old, state.new]) {
       for (const v of [...(s.environment?.variables ?? []), ...[...s.collections.values()].flatMap((x) => x.variables), ...s.globals]) if (secret(v)) held.add(v.value)
-      for (const [k, v] of s.locals) if (v && isSecretName(k)) held.add(v)
+      for (const [k, v] of s.locals) if (v && heldName(k)) held.add(v)
     }
     return [...held]
   }
+  /** What a request was sent with: a token a script set and replaced within one pair is still known. */
+  const keep = (v: string) => { if (v.trim().length >= 4 && !COMMON_WORD.test(v.trim())) held.add(v) }
+  const heldFromSent = (headers: [string, string][]) => {
+    for (const [k, v] of headers) {
+      if (!v || !(SENT_SECRET.test(k) || heldName(k))) continue
+      const bare = v.replace(/^(Bearer|Basic|Digest|Token)\s*/i, '')
+      if (bare.trim()) { keep(v); keep(bare) }
+    }
+  }
+  /** The credentials of the auth a request was sent with, filled in; an API key sent in the query as it was sent. */
+  const heldFromAuth = (r: RequestDef, ctx: RunContext, sentUrl: string) => {
+    const a = effectiveAuth(r, ctx.collection, folderChain(ctx.folders, r.folderId))
+    if (!a) return
+    const filled = fillAuth(a, (t) => interpolate(t, scopeFor(prepareContext(ctx, r))))
+    for (const [k, v] of Object.entries(filled)) if (typeof v === 'string' && AUTH_SECRETS.has(k)) keep(v)
+    if (filled.kind === 'apikey' && filled.in === 'query' && filled.key) {
+      try { const v = new URL(sentUrl).searchParams.get(filled.key); if (v) keep(v) } catch { /* not a URL */ }
+    }
+  }
 
+  const scope = scopeProblem(c, cfg)
+  if (scope) { result.error = scope; return result }
   let plan = planPairs(c, cfg)
   if (cfg.only) { const only = new Set(cfg.only); plan = plan.filter((p) => p.setup || only.has(p.key)) }
   plan = [...plan.filter((p) => p.setup), ...plan.filter((p) => !p.setup)]
 
-  async function send(r: RequestDef, side: SideName, setup: boolean): Promise<SideResult> {
+  async function send(saved: RequestDef, side: SideName, setup: boolean): Promise<SideResult> {
     const s = state[side]
+    const refreshed = s.requestAuth.get(saved.id)
+    const r = refreshed ? { ...saved, auth: { ...saved.auth, ...refreshed } } : saved
     const ctx: RunContext = {
       collection: r.collectionId ? s.collections.get(r.collectionId) ?? null : null,
-      folders: cfg.folders, environment: s.environment, globals: s.globals, locals: s.locals, sideJar: jarFor(side),
+      folders: s.folders, environment: s.environment, globals: s.globals, locals: s.locals, sideJar: jarFor(side),
       readOnly: !setup && !cfg.allowWrites,
     }
     const x = await execute(r, ctx, transport, sendOptions(r, cfg.settings, hooks.signal), pipeline)
     if (ctx.locals) s.locals = ctx.locals // scripts replace the map (dx.vars)
+    // A refreshed OAuth token: the pipeline put it in ctx (folder, collection) or handed it back (request).
+    s.folders = ctx.folders
+    if (ctx.collection) s.collections.set(ctx.collection.id, ctx.collection)
+    if (x.authUpdate?.owner === 'request') s.requestAuth.set(r.id, { ...refreshed, ...x.authUpdate.patch })
+    for (const v of Object.values(x.authUpdate?.patch ?? {})) if (typeof v === 'string') keep(v)
     if (x.changes.environment && s.environment) s.environment = { ...s.environment, variables: x.changes.environment }
     if (x.changes.collection && ctx.collection) s.collections.set(ctx.collection.id, { ...ctx.collection, variables: x.changes.collection })
     if (x.changes.globals) s.globals = x.changes.globals
+    heldFromSent(x.sent.headers)
+    heldFromAuth(r, { ...ctx, environment: s.environment, globals: s.globals, locals: s.locals }, x.sent.url)
+    secretsNow()
     return {
       payload: x.response ? fromResponse(x.response) : null, timeMs: x.response?.timeMs ?? null,
       error: x.skipped || x.writeBlocked ? null : x.error, skipped: x.writeBlocked ? 'writes' : x.skipped ? 'script' : null, tests: x.tests, url: x.sent.url, method: x.sent.method,
@@ -190,10 +232,7 @@ export async function runComparison(cfg: CompareRunConfig, transport: Transport,
   }
 
   /** What a side would send, for the write gate: browser logins and other protocols count as writes. */
-  const methodOf = (sd: Side) => {
-    const r = sd.kind === 'request' ? byId.get(sd.requestId) : undefined
-    return !r ? 'GET' : r.protocol === 'http' ? r.method : 'WRITE'
-  }
+  const writes = (sd: Side) => sendsWrite(sd.kind === 'request' ? byId.get(sd.requestId) : undefined)
 
   for (const p of plan) {
     if (hooks.signal?.aborted) { result.stopped = 'cancelled'; break }
@@ -210,7 +249,7 @@ export async function runComparison(cfg: CompareRunConfig, transport: Transport,
 
   async function runPair(p: PlannedPair): Promise<PairResult> {
     const base = { key: p.key, name: p.name, path: p.path, setup: p.setup, explicit: p.explicit, differences: [] as Classified[], truncated: 0, notes: [] as string[] }
-    if (!p.setup && !cfg.allowWrites && (isWrite(methodOf(p.old)) || isWrite(methodOf(p.new)))) {
+    if (!p.setup && !cfg.allowWrites && (writes(p.old) || writes(p.new))) {
       const out = { ...base, old: blank('writes'), new: blank('writes') }
       return { ...out, state: pairState(out) }
     }
@@ -258,22 +297,50 @@ function secretPath(path: string): boolean {
   return parsePath(path).some((s) => (typeof s === 'string' ? isSecretName(s) : typeof s === 'object' && isSecretName(s.key)))
 }
 
+const SENT_SECRET = /^(authorization|proxy-authorization|cookie|x-api-key|api-key|x-auth-token)$/i
+/** Words that make a variable a secret in a run, besides the usual secret names (`authHeader`, `jwt`, `sid`). */
+const HELD_WORDS = new Set(['jwt', 'bearer'])
+/** `auth` alone is too common (`authDomain`, `authType`): it counts as the whole name, the last word (`basicAuth`) or
+ * before header/value/key/string (`authHeader`); `sid` only as the whole name (`accountSid` is an account id). */
+const AUTH_NEXT = new Set(['header', 'value', 'key', 'string'])
+/** A name that holds an address, not a secret (`tokenUrl`): hiding its value would hide every URL in a report. */
+const ADDRESS_NAME = /(url|uri|endpoint|host)$/i
+/** A run variable whose value reports hide wherever it appears. */
+export function heldName(k: string): boolean {
+  if (ADDRESS_NAME.test(k)) return false
+  if (isSecretName(k)) return true
+  const w = k.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
+  if (w.some((x) => HELD_WORDS.has(x))) return true
+  if (w.length === 1 && w[0] === 'sid') return true
+  return w.some((x, i) => x === 'auth' && (i === w.length - 1 || AUTH_NEXT.has(w[i + 1])))
+}
+/** Whole values too common to be a secret on their own. */
+const COMMON_WORD = /^(true|false|null|bearer|basic|digest|token)$/i
+/** Query parameters that carry a credential without a secret-looking name (`?key=`, OAuth `?code=`). */
+const SECRET_QUERY = /([?&](?:key|code|sig)=)(?!<hidden>)[^&#\s"'<>]+/gi
+
 /** Hides secrets in a difference: values on a secret path or under a secret-named field whole (at any depth), token
  * patterns and known values inside strings, and the parts of a path that are secrets themselves (an item's
  * `[token=…]`, a map keyed by an API key). */
 function scrubber(o: ReportOptions = {}): Scrub {
-  const red = new Redactor(o.known ?? [])
-  const leaf = (key: string | null, x: Json): Json => (looksSecret(key, x) ? HIDDEN : typeof x === 'string' ? red.text(x) : x)
+  const known = [...(o.known ?? [])]
+  const red = new Redactor(known)
+  // A whole value equal to a known secret, also a short one or a number (an OTP), which the Redactor doesn't look for.
+  const exact = new Set(known.map((v) => v.trim()).filter((v) => v.length >= 4 && !COMMON_WORD.test(v)))
+  // Patterns and known values found in the same text, so one can't leave part of the other.
+  const clean = (t: string) => red.clean(t).replace(SECRET_QUERY, `$1${HIDDEN}`)
+  const leaf = (key: string | null, x: Json): Json =>
+    (looksSecret(key, x) || ((typeof x === 'string' || typeof x === 'number') && exact.has(String(x).trim())) ? HIDDEN : typeof x === 'string' ? clean(x) : x)
   const walk = (x: Json, key: string | null): Json => {
     if (x === null || typeof x !== 'object') return leaf(key, x)
     if (Array.isArray(x)) return x.map((y) => walk(y, key)) // items keep their list's name
     return Object.fromEntries(Object.entries(x).map(([k, y]) => [k, isSecretName(k) && y !== null ? HIDDEN : walk(y, k)]))
   }
-  const path = (p: string) => red.text(p
+  const path = (p: string) => clean(p
     .replace(/\[([^=\]]+)=((?:[^\]"]|"(?:[^"\\]|\\.)*")*)\]/g, (m, k: string) => (isSecretName(k) ? `[${k}=${HIDDEN}]` : m))
     .split('.').map((seg) => (seg && looksSecret(null, seg.replace(/\[.*$/, '')) ? HIDDEN : seg)).join('.'))
   return {
-    text: (t) => red.text(t),
+    text: clean,
     path,
     value: (p, v, also) => {
       if (v === undefined || v === null) return v
@@ -314,7 +381,7 @@ const errorText = (r: PairResult) => [r.old.error && `old: ${r.old.error}`, r.ne
 export function compareToJson(r: CompareRunResult, name: string, o?: ReportOptions): string {
   const x = scrubber(o)
   const side = (s: SideResult) => ({ method: s.method, url: x.text(s.url), status: s.payload?.status ?? null, timeMs: s.timeMs, error: s.error && x.text(s.error), skipped: s.skipped,
-    tests: s.tests.map((t) => ({ ...t, error: t.error && x.text(t.error) })) })
+    tests: s.tests.map((t) => ({ ...t, name: x.text(t.name), error: t.error && x.text(t.error) })) })
   const diff = ({ lines: _l, old, new: nw, ...raw }: Classified) => {
     const d = { ...raw, path: x.path(raw.path), ...(raw.to !== undefined && { to: x.path(raw.to) }) }
     return d.state === 'ignored' ? d : { ...d, ...(old !== undefined && { old: x.value(raw.path, old, raw.to) }), ...(nw !== undefined && { new: x.value(raw.path, nw, raw.to) }) }

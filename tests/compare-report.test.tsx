@@ -67,9 +67,9 @@ describe('the report', () => {
   })
   it('writes off shows skipped and the toggle warns with both environment names', async () => {
     await open()
-    const warning = 'POST, PUT, PATCH and DELETE will create, change or delete data on Legacy and on V2.'
+    const warning = 'POST, PUT, PATCH, DELETE and browser logins will create, change or delete data on Legacy and on V2.'
     expect(screen.queryByText(warning)).toBeNull()
-    await act(async () => { fireEvent.click(screen.getByRole('checkbox', { name: 'Also run POST, PUT, PATCH and DELETE' })) })
+    await act(async () => { fireEvent.click(screen.getByRole('checkbox', { name: 'Also run POST, PUT, PATCH, DELETE and browser logins' })) })
     await waitFor(() => expect(stored().allowWrites).toBe(true))
     expect(screen.getAllByText(warning)).toHaveLength(2) // in the settings and above the report
     await run()
@@ -128,6 +128,16 @@ describe('the report', () => {
     const pair = stored().pairs[0]
     expect(pair).toMatchObject({ old: { kind: 'request', requestId: reqs.C.id }, new: { kind: 'request', requestId: '' } })
     expect(stored().rules.find((r) => r.id === 'acc')!.pairKey).toBe(pair.id)
+  })
+})
+
+describe('a scope that was deleted', () => {
+  it('the report and the settings say the folder is gone, and nothing from it runs', async () => {
+    await db.putComparison({ ...comparison, scope: { collectionId: comparison.scope!.collectionId, folderId: 'deleted-folder' } })
+    render(<Screen />)
+    const notes = await screen.findAllByText('The folder this comparison runs was deleted. Pick another one in Settings.')
+    expect(notes.length).toBeGreaterThan(0)
+    expect(screen.queryByRole('button', { name: 'A' })).toBeNull()
   })
 })
 

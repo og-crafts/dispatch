@@ -3,7 +3,7 @@
  * diffs the responses (`jsonDiff.ts`). This file is the model: pairing, rules and the secret check. Running is
  * `compareRun.ts`.
  */
-import { DEFAULT_HEADER_IGNORES, formatPath, isValidPath, parsePath, typeOf, type Accepted, type Classified, type Json, type Rule, type Segment } from './jsonDiff'
+import { DEFAULT_HEADER_IGNORES, everyItem, formatPath, isValidPath, parsePath, typeOf, type Accepted, type Classified, type Json, type Rule, type Segment } from './jsonDiff'
 import { hideInText } from './mcpWorkspace'
 import { collectItems } from './runner'
 import { folderChain } from './runtime'
@@ -117,7 +117,8 @@ export function planPairs(c: Comparison, w: World): PlannedPair[] {
   const out: PlannedPair[] = []
   const placed = new Set<string>()
   const col = c.scope && w.collections.find((x) => x.id === c.scope!.collectionId)
-  if (col) {
+  // A folder that's gone runs nothing (not the whole collection); scopeProblem says so.
+  if (col && !(c.scope!.folderId && !w.folders.some((f) => f.id === c.scope!.folderId))) {
     for (const it of collectItems(col, c.scope!.folderId, w.folders, w.requests)) {
       const id = it.request.id
       const p = c.pairs.find((x) => requestOf(x.old) === id || requestOf(x.new) === id)
@@ -128,6 +129,14 @@ export function planPairs(c: Comparison, w: World): PlannedPair[] {
   }
   for (const p of c.pairs) if (!placed.has(p.id)) out.push(explicit(p))
   return out
+}
+
+/** Why the comparison's collection scope runs nothing: its collection or folder was deleted. */
+export function scopeProblem(c: Comparison, w: Pick<World, 'collections' | 'folders'>): string | null {
+  if (!c.scope) return null
+  if (!w.collections.some((x) => x.id === c.scope!.collectionId)) return 'The collection this comparison runs was deleted. Pick another one in Settings.'
+  if (c.scope.folderId && !w.folders.some((f) => f.id === c.scope!.folderId)) return 'The folder this comparison runs was deleted. Pick another one in Settings.'
+  return null
 }
 
 /** Rules for pairs that are no longer part of the comparison (shown in its settings, never applied elsewhere). */
@@ -219,9 +228,6 @@ const parsePathSafe = (p: string) => { try { return parsePath(p) } catch { retur
 
 // ---------- accepting a row ----------
 
-/** `items[3].x` / `items[id=4].x` → `items[*].x` (every item). Quoted keys (`["a.b"]`) stay. */
-const everyItem = (path: string) => path.replace(/\[(?:\d+|[^\]"=[]+=(?:"(?:[^"\\]|\\.)*"|[^\]]*))\]/g, '[*]')
-
 /** The rule that accepts this difference, for one pair (or every pair with null), optionally for every array item. */
 export function acceptFrom(d: Classified, pairKey: string | null, widen?: 'items'): Rule {
   const path = widen === 'items' ? everyItem(d.path) : d.path
@@ -229,7 +235,7 @@ export function acceptFrom(d: Classified, pairKey: string | null, widen?: 'items
   switch (d.kind) {
     case 'added': case 'removed': accept = { change: d.kind, path }; break
     case 'type': accept = { change: 'type', path, from: typeOf(d.old), to: typeOf(d.new) }; break
-    case 'renamed': accept = { change: 'renamed', path, to: d.to ?? '' }; break
+    case 'renamed': accept = d.to ? { change: 'renamed', path, to: d.to } : { change: 'removed', path }; break // an empty target would be dropped on load
     case 'body': accept = { change: 'changed', path, any: true }; break
     default: accept = widen === 'items' ? { change: 'changed', path, any: true } : { change: 'changed', path, from: d.old ?? null, to: d.new ?? null }
   }

@@ -1,5 +1,5 @@
-import { describe, expect, test } from 'vitest'
-import { classify, diffPayloads, formatPath, isValidPath, MAX_DIFFERENCES, matchPath, parsePath, rulesFor, type Rule, type Segment } from '../src/core/jsonDiff'
+import { describe, expect, it, test } from 'vitest'
+import { classify, diffPayloads, everyItem, formatPath, inList, isValidPath, MAX_DIFFERENCES, matchPath, parsePath, rulesFor, type Rule, type Segment } from '../src/core/jsonDiff'
 
 const p = (body: unknown, status = 200, headers: [string, string][] = []) => ({ status, headers, body: typeof body === 'string' ? body : JSON.stringify(body) })
 const kinds = (a: any, b: any, keys?: Record<string, string>) => diffPayloads(p(a), p(b), keys).differences.map((d) => `${d.kind} ${d.path}`)
@@ -113,4 +113,39 @@ test('a malformed path never throws, and isValidPath says which paths can be rea
   expect(() => classify(r, pay(''), pay(''), [{ id: 'x', pairKey: null, kind: 'ignore', path: '["a' }])).not.toThrow()
   expect(['items', 'items[id=1].x', '$headers.date', '["a.b"]', 'roles[*]', '**.id', '$'].map(isValidPath)).toEqual([true, true, true, true, true, true, true])
   expect(['', '["a', 'items[', 'a[x]', 'a..b'].map(isValidPath)).toEqual([false, false, false, false, false])
+})
+
+describe('path edge cases (deferred minors)', () => {
+  it('quotes an item key that is not a plain name, and reads it back', () => {
+    const p = formatPath(['list', { key: 'my id', value: '4' }, 'x'])
+    expect(p).toBe('list["my id"=4].x')
+    expect(parsePath(p)).toEqual(['list', { key: 'my id', value: '4' }, 'x'])
+    expect(isValidPath(p)).toBe(true)
+    expect(matchPath('list["my id"=4].x', p)).toBe(true)
+  })
+  it('a body field named $status is not the status', () => {
+    const body = formatPath(['$status'])
+    expect(body).toBe('["$status"]')
+    expect(matchPath('$status', body)).toBe(false)
+    expect(matchPath(body, '$status')).toBe(false)
+    expect(matchPath('$status', '$status')).toBe(true)
+    expect(matchPath('$headers.date', formatPath(['$headers', 'date']))).toBe(false)
+  })
+  it('every item and "in a list" read the path, not the text', () => {
+    expect(everyItem('["a[0]"].b[2].c')).toBe('["a[0]"].b[*].c')
+    expect(everyItem('users[id=4].role')).toBe('users[*].role')
+    expect(everyItem('list["my id"=4].x')).toBe('list[*].x')
+    expect(inList('["a[0]"].b')).toBe(false)
+    expect(inList('a[0]')).toBe(true)
+    expect(inList('users[id=4].role')).toBe(true)
+  })
+})
+
+describe('limits (deferred minors)', () => {
+  it('notes stop at 20 and say how many more lists there were', () => {
+    const lists = Array.from({ length: 50 }, () => ({ items: [{ n: 1 }] }))
+    const r = diffPayloads(p({ list: lists }), p({ list: lists }), { 'list[*].items': 'id' })
+    expect(r.notes).toHaveLength(21)
+    expect(r.notes[20]).toBe('and 30 more lists compared by position')
+  })
 })

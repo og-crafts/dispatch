@@ -1117,7 +1117,7 @@ body.resizingRows { cursor: row-resize; user-select: none; -webkit-user-select: 
 .compareBar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; padding: 12px; border: 1px solid var(--outline); border-radius: var(--radius); background: var(--surface); }
 .compareSide { display: flex; flex-direction: column; gap: 4px; min-width: 220px; flex: 1; }
 .compareSide textarea { min-height: 96px; font-family: var(--mono); font-size: 12px; }
-.compareStatus { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.compareStatusInput { width: 7ch; }
 .compareSummary { color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .compareNotice { color: var(--warn); background: var(--warn-soft); border-radius: 8px; padding: 8px 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .comparePair { display: flex; flex-direction: column; gap: 8px; min-height: 0; }

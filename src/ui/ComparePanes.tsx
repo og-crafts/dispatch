@@ -9,8 +9,15 @@ const MAX_LINES = 20_000
 const parse = (body: string): Json | undefined => { try { return JSON.parse(body) as Json } catch { return undefined } }
 
 /** Pretty-prints JSON two spaces deep and notes each line's path; text that isn't JSON is shown line by line. */
+/** The last line of a pane that holds more than it shows. */
+const MORE: PaneLine = { text: '… only the first 20 000 lines are shown', path: '' }
+
 export function printLines(body: string, parsed: Json | undefined = parse(body)): PaneLine[] {
-  const plain = () => body.split('\n').slice(0, MAX_LINES).map((text) => ({ text, path: '$body' }))
+  const plain = () => {
+    const all = body.split('\n')
+    const out = all.slice(0, MAX_LINES).map((text) => ({ text, path: '$body' }))
+    return all.length > MAX_LINES ? [...out, MORE] : out
+  }
   if (parsed === undefined) return plain()
   const v = parsed
   const out: PaneLine[] = []
@@ -31,7 +38,7 @@ export function printLines(body: string, parsed: Json | undefined = parse(body))
     } else out.push({ text: `${indent}${prefix}${JSON.stringify(x)}${comma}`, path })
   }
   try { walk(v, [], '', '', '') } catch { return plain() }
-  return out
+  return out.length > MAX_LINES ? [...out.slice(0, MAX_LINES), MORE] : out
 }
 
 /** A path with key-matched items (`items[id=4]`) turned into the index that item has in this (parsed) payload. */

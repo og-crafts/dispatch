@@ -45,6 +45,15 @@ const rowOf = (path: string) => rows().find((r) => r.querySelector('td')!.textCo
 const stored = () => ws.allComparisons[0]
 
 describe('the pair view', () => {
+  it('a browser login on either side counts as a write, as in the run', async () => {
+    const login = { ...newRequest({ name: 'Login', url: 'https://old.test/login', collectionId: user.collectionId, sort: 2 }), protocol: 'browser' as const }
+    await db.putRequest(login)
+    const c = newComparison('Logins', { pairs: [{ id: 'p1', old: { kind: 'request', requestId: login.id }, new: { kind: 'payload', status: 200, headers: [], body: '{}' } }] })
+    await db.putComparison(c)
+    render(<Screen id={c.id} />)
+    await screen.findByRole('button', { name: 'Compare' })
+    expect(screen.getByText(/skipped while writes are off/)).toBeTruthy()
+  })
   it('paste a reference and compare', async () => {
     body = '{"a":2}'
     const c = newComparison('Ref', { pairs: [{ id: 'p1', old: { kind: 'request', requestId: user.id }, new: { kind: 'request', requestId: '' } }] })
@@ -124,6 +133,21 @@ describe('the pair view', () => {
     await act(async () => { fireEvent.keyDown(table, { key: 'i' }) })
     await waitFor(() => expect(summary()).toContain('0 new · 1 expected · 1 ignored'))
     expect(stored().rules.slice(-2).map((r) => [r.kind, (r as { path?: string }).path ?? (r as { accept?: { path: string } }).accept?.path])).toEqual([['accept', 'b'], ['ignore', 'a']])
+  })
+  it('keyboard: the buttons name their keys, Enter reaches the selected row’s actions', async () => {
+    body = '{"a":1,"b":1}'
+    await pairWith('{"a":2,"b":2}')
+    await compare()
+    const table = screen.getByRole('table', { name: 'Differences' })
+    const acc = within(rowOf('b')).getByRole('button', { name: 'Accept' })
+    expect(acc.getAttribute('title')).toBe('Accept (a)')
+    expect(acc.getAttribute('aria-keyshortcuts')).toBe('a')
+    expect(within(rowOf('b')).getByRole('button', { name: 'Ignore' }).getAttribute('title')).toBe('Ignore (i)')
+    fireEvent.keyDown(table, { key: 'ArrowDown' })
+    fireEvent.keyDown(table, { key: 'Enter' })
+    expect(document.activeElement).toBe(acc)
+    // The status field isn't styled as the summary row.
+    expect(document.querySelector('input.compareStatus')).toBeNull()
   })
   it('each side runs on the environment picked for it', async () => {
     body = '{"a":1}'

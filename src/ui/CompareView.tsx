@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { acceptFrom, ignoreInstead, planPairs, secretHits, type Comparison, type ExplicitPair, type PlannedPair, type Side } from '../core/compare'
-import { isWrite, reclassifyPair, type PairResult } from '../core/compareRun'
-import type { Classified, Json } from '../core/jsonDiff'
+import { reclassifyPair, sendsWrite, type PairResult } from '../core/compareRun'
+import { inList, type Classified, type Json } from '../core/jsonDiff'
 import { uid } from '../core/types'
 import { ComparePanes } from './ComparePanes'
 import { CompareReport, type ReportRun } from './CompareReport'
@@ -42,7 +42,7 @@ function SidePicker({ ws, label, side, onChange }: { ws: WorkspaceApi; label: st
         <option value="payload">Paste JSON…</option>
       </select>
       {side.kind === 'payload' && <>
-        <label className="small">Status <input type="number" className="compareStatus" value={side.status} aria-label={`${label}: status`} onChange={(e) => onChange({ ...side, status: Number(e.target.value) || 0 })} /></label>
+        <label className="small">Status <input type="number" className="compareStatusInput" value={side.status} aria-label={`${label}: status`} onChange={(e) => onChange({ ...side, status: Number(e.target.value) || 0 })} /></label>
         <textarea className="mono small" rows={5} aria-label={`${label}: reference JSON`} placeholder='{"id": 1}' value={side.body} onChange={(e) => onChange({ ...side, body: e.target.value })} />
       </>}
     </div>
@@ -94,7 +94,6 @@ export function PairView({ ws, comparison: c, pair, onBack, initial, onResult }:
   const accept = (d: Classified, everywhere = false, items = false) => void save({ ...c, rules: [...c.rules, acceptFrom(d, everywhere ? null : pair.key, items ? 'items' : undefined)] })
   const ignore = (d: Classified, everywhere = false) => void save({ ...c, rules: [...c.rules, { id: uid(), pairKey: everywhere ? null : pair.key, kind: 'ignore', path: d.path }] })
   const undo = (d: Classified) => void save({ ...c, rules: c.rules.filter((r) => r.id !== d.ruleId) })
-  const inArray = (d: Classified) => /\[(?!")/.test(d.path)
 
   const onKey = (e: React.KeyboardEvent) => {
     if (!shown.length || (e.target as HTMLElement).closest('button, details, input, select, textarea')) return
@@ -102,11 +101,16 @@ export function PairView({ ws, comparison: c, pair, onBack, initial, onResult }:
     else if (e.key === 'ArrowUp') { e.preventDefault(); setSel(Math.max(at - 1, 0)) }
     else if (e.key === 'a' && current?.state === 'new') { e.preventDefault(); accept(current) }
     else if (e.key === 'i' && current?.state === 'new') { e.preventDefault(); ignore(current) }
+    else if (e.key === 'Enter') {
+      // Enter takes the keyboard to the selected row's own buttons (Accept, Undo, …).
+      const btn = table.current?.querySelector<HTMLElement>('tr.sel button')
+      if (btn) { e.preventDefault(); btn.focus() }
+    }
   }
 
   const status = result?.old.payload && result.new.payload ? (result.old.payload.status === result.new.payload.status ? `Status ${result.old.payload.status} = ${result.new.payload.status}` : `Status ${result.old.payload.status} → ${result.new.payload.status}`) : null
   const sideText = (s: PairResult['old']) => s.skipped === 'writes' ? 'not sent: writes are off for this comparison' : s.skipped === 'missing' ? 'what it points at no longer exists' : s.skipped === 'setup-failed' ? 'not sent: setup failed on this side' : s.skipped === 'script' ? 'skipped by its pre-request script' : s.error
-  const writeOff = !c.allowWrites && [pair.old, pair.new].some((s) => s.kind === 'request' && isWrite(ws.requests.find((r) => r.id === s.requestId)?.method ?? 'GET'))
+  const writeOff = !c.allowWrites && [pair.old, pair.new].some((s) => s.kind === 'request' && sendsWrite(ws.requests.find((r) => r.id === s.requestId)))
   const ready = [pair.old, pair.new].every((s) => s.kind !== 'request' || s.requestId)
 
   return (
@@ -125,7 +129,7 @@ export function PairView({ ws, comparison: c, pair, onBack, initial, onResult }:
         </div>
         <button type="button" className="btn primary" disabled={running || !ready} onClick={() => void run()}>{running ? 'Comparing…' : 'Compare'}</button>
       </div>
-      {writeOff && <p className="muted small">This pair sends a write (POST, PUT, PATCH or DELETE), so it’s skipped while writes are off for this comparison.</p>}
+      {writeOff && <p className="muted small">This pair sends a write (POST, PUT, PATCH or DELETE, or a browser login), so it’s skipped while writes are off for this comparison.</p>}
       {hits.map((h) => (
         <p key={`${h.where}:${h.path}`} className="compareNotice small" role="note">
           <code>{h.path}</code> looks like a secret and will be saved with this comparison (also in a linked workspace folder).{' '}
@@ -157,14 +161,14 @@ export function PairView({ ws, comparison: c, pair, onBack, initial, onResult }:
                   <td><span className={`pill ${d.state}`}>{d.state === 'new' ? KIND[d.kind] : `${KIND[d.kind]}, ${d.state}`}</span></td>
                   <td><div className="compareActions">
                     {d.state === 'new' ? <>
-                      <button type="button" className="btn small ghost" onClick={(e) => { e.stopPropagation(); accept(d) }}>Accept</button>
-                      <button type="button" className="btn small ghost" onClick={(e) => { e.stopPropagation(); ignore(d) }}>Ignore</button>
+                      <button type="button" className="btn small ghost" title="Accept (a)" aria-keyshortcuts="a" onClick={(e) => { e.stopPropagation(); accept(d) }}>Accept</button>
+                      <button type="button" className="btn small ghost" title="Ignore (i)" aria-keyshortcuts="i" onClick={(e) => { e.stopPropagation(); ignore(d) }}>Ignore</button>
                       <details className="menu">
                         <summary aria-label={`More for ${d.path}`}>⋯</summary>
                         <div className="menuList right" role="menu">
                           <button type="button" role="menuitem" onClick={(e) => { closeMenu(e); accept(d, true) }}>Accept for all endpoints</button>
                           <button type="button" role="menuitem" onClick={(e) => { closeMenu(e); ignore(d, true) }}>Ignore for all endpoints</button>
-                          {inArray(d) && <button type="button" role="menuitem" onClick={(e) => { closeMenu(e); accept(d, false, true) }}>Accept for every item</button>}
+                          {inList(d.path) && <button type="button" role="menuitem" onClick={(e) => { closeMenu(e); accept(d, false, true) }}>Accept for every item</button>}
                         </div>
                       </details>
                     </> : d.ruleId && <button type="button" className="btn small ghost" onClick={(e) => { e.stopPropagation(); undo(d) }}>Undo</button>}
