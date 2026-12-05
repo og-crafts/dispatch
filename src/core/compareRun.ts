@@ -140,15 +140,19 @@ export async function runComparison(cfg: CompareRunConfig, transport: Transport,
     new: { environment: structuredClone(envOf(c.newEnvId) ?? null), collections: new Map(cfg.collections.map((x) => [x.id, structuredClone(x)])), globals: structuredClone(cfg.globals), locals: new Map() },
   }
   const byId = new Map(cfg.requests.map((r) => [r.id, r]))
-  const secret = (v: KV) => !!v.value && (!!v.secret || isSecretName(v.key))
+  const secret = (v: KV) => !!v.value && (!!v.secret || heldName(v.key))
   const held = new Set<string>()
   /** Collects the secret values both sides hold now (a login may have just set one). */
   const secretsNow = () => {
     for (const s of [state.old, state.new]) {
       for (const v of [...(s.environment?.variables ?? []), ...[...s.collections.values()].flatMap((x) => x.variables), ...s.globals]) if (secret(v)) held.add(v.value)
-      for (const [k, v] of s.locals) if (v && isSecretName(k)) held.add(v)
+      for (const [k, v] of s.locals) if (v && heldName(k)) held.add(v)
     }
     return [...held]
+  }
+  /** What a request was sent with: a token a script set and replaced within one pair is still known. */
+  const heldFromSent = (headers: [string, string][]) => {
+    for (const [k, v] of headers) if (v && (SENT_SECRET.test(k) || heldName(k))) { held.add(v); held.add(v.replace(/^(Bearer|Basic|Digest|Token)\s+/i, '')) }
   }
 
   let plan = planPairs(c, cfg)
@@ -167,6 +171,7 @@ export async function runComparison(cfg: CompareRunConfig, transport: Transport,
     if (x.changes.environment && s.environment) s.environment = { ...s.environment, variables: x.changes.environment }
     if (x.changes.collection && ctx.collection) s.collections.set(ctx.collection.id, { ...ctx.collection, variables: x.changes.collection })
     if (x.changes.globals) s.globals = x.changes.globals
+    heldFromSent(x.sent.headers); secretsNow()
     return {
       payload: x.response ? fromResponse(x.response) : null, timeMs: x.response?.timeMs ?? null,
       error: x.skipped || x.writeBlocked ? null : x.error, skipped: x.writeBlocked ? 'writes' : x.skipped ? 'script' : null, tests: x.tests, url: x.sent.url, method: x.sent.method,
@@ -259,22 +264,41 @@ function secretPath(path: string): boolean {
   return parsePath(path).some((s) => (typeof s === 'string' ? isSecretName(s) : typeof s === 'object' && isSecretName(s.key)))
 }
 
+const SENT_SECRET = /^(authorization|proxy-authorization|cookie|x-api-key|api-key|x-auth-token)$/i
+/** Words that make a variable a secret in a run, besides the usual secret names (`authHeader`, `jwt`, `sid`). */
+const HELD_WORDS = new Set(['auth', 'jwt', 'sid', 'bearer'])
+/** A name that holds an address, not a secret (`tokenUrl`): hiding its value would hide every URL in a report. */
+const ADDRESS_NAME = /(url|uri|endpoint|host)$/i
+/** A run variable whose value reports hide wherever it appears. */
+export function heldName(k: string): boolean {
+  if (ADDRESS_NAME.test(k)) return false
+  return isSecretName(k) || k.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).some((w) => HELD_WORDS.has(w))
+}
+/** Query parameters that carry a credential without a secret-looking name (`?key=`, OAuth `?code=`). */
+const SECRET_QUERY = /([?&](?:key|code|sig)=)(?!<hidden>)[^&#\s"'<>]+/gi
+
 /** Hides secrets in a difference: values on a secret path or under a secret-named field whole (at any depth), token
  * patterns and known values inside strings, and the parts of a path that are secrets themselves (an item's
  * `[token=…]`, a map keyed by an API key). */
 function scrubber(o: ReportOptions = {}): Scrub {
-  const red = new Redactor(o.known ?? [])
-  const leaf = (key: string | null, x: Json): Json => (looksSecret(key, x) ? HIDDEN : typeof x === 'string' ? red.text(x) : x)
+  const known = [...(o.known ?? [])]
+  const red = new Redactor(known)
+  // A whole value equal to a known secret, also a short one or a number (an OTP), which the Redactor doesn't look for.
+  const exact = new Set(known.map((v) => v.trim()).filter((v) => v.length >= 4))
+  // Patterns and known values found in the same text, so one can't leave part of the other.
+  const clean = (t: string) => red.clean(t).replace(SECRET_QUERY, `$1${HIDDEN}`)
+  const leaf = (key: string | null, x: Json): Json =>
+    (looksSecret(key, x) || ((typeof x === 'string' || typeof x === 'number') && exact.has(String(x).trim())) ? HIDDEN : typeof x === 'string' ? clean(x) : x)
   const walk = (x: Json, key: string | null): Json => {
     if (x === null || typeof x !== 'object') return leaf(key, x)
     if (Array.isArray(x)) return x.map((y) => walk(y, key)) // items keep their list's name
     return Object.fromEntries(Object.entries(x).map(([k, y]) => [k, isSecretName(k) && y !== null ? HIDDEN : walk(y, k)]))
   }
-  const path = (p: string) => red.text(p
+  const path = (p: string) => clean(p
     .replace(/\[([^=\]]+)=((?:[^\]"]|"(?:[^"\\]|\\.)*")*)\]/g, (m, k: string) => (isSecretName(k) ? `[${k}=${HIDDEN}]` : m))
     .split('.').map((seg) => (seg && looksSecret(null, seg.replace(/\[.*$/, '')) ? HIDDEN : seg)).join('.'))
   return {
-    text: (t) => red.text(t),
+    text: clean,
     path,
     value: (p, v, also) => {
       if (v === undefined || v === null) return v
@@ -315,7 +339,7 @@ const errorText = (r: PairResult) => [r.old.error && `old: ${r.old.error}`, r.ne
 export function compareToJson(r: CompareRunResult, name: string, o?: ReportOptions): string {
   const x = scrubber(o)
   const side = (s: SideResult) => ({ method: s.method, url: x.text(s.url), status: s.payload?.status ?? null, timeMs: s.timeMs, error: s.error && x.text(s.error), skipped: s.skipped,
-    tests: s.tests.map((t) => ({ ...t, error: t.error && x.text(t.error) })) })
+    tests: s.tests.map((t) => ({ ...t, name: x.text(t.name), error: t.error && x.text(t.error) })) })
   const diff = ({ lines: _l, old, new: nw, ...raw }: Classified) => {
     const d = { ...raw, path: x.path(raw.path), ...(raw.to !== undefined && { to: x.path(raw.to) }) }
     return d.state === 'ignored' ? d : { ...d, ...(old !== undefined && { old: x.value(raw.path, old, raw.to) }), ...(nw !== undefined && { new: x.value(raw.path, nw, raw.to) }) }

@@ -230,6 +230,18 @@ describe('runComparison', () => {
       expect(r.pairs[0].state).toBe('setup-failed')
     })
 
+    it('the run knows script-set auth/jwt/sid/bearer values and a token replaced within one pair, but not URLs (R6)', async () => {
+      const me = req('Me', 'GET', '{{baseUrl}}/me', 1, {
+        headers: [kv('Authorization', 'Bearer {{token}}')],
+        scripts: { pre: "dx.env.set('token', 'firstTOKEN111'); dx.env.set('authHeader', 'zzAUTHval999'); dx.env.set('jwt', 'zzJWTval888'); dx.vars.set('sid', 'zzSIDval777'); dx.env.set('tokenUrl', 'http://old.test/oauth/token'); dx.env.set('author', 'Ann Writer')", post: "dx.env.set('token', 'secondTOKEN222')" },
+      })
+      const t = new Fake()
+      const r = await runComparison(setup([me]), t, pipelineFor(t))
+      expect(t.seen.map((s) => s.auth)).toEqual(['Bearer firstTOKEN111', 'Bearer firstTOKEN111'])
+      for (const v of ['firstTOKEN111', 'secondTOKEN222', 'zzAUTHval999', 'zzJWTval888', 'zzSIDval777']) expect(r.secrets).toContain(v)
+      expect(r.secrets).not.toContain('http://old.test/oauth/token')
+      expect(r.secrets).not.toContain('Ann Writer')
+    })
     it('with the same environment on both sides nothing is handed back to save; otherwise the starting rows come too', async () => {
       const me = req('Me', 'GET', '{{baseUrl}}/me', 1)
       const same = await runComparison(setup([me], { newEnvId: legacy.id }), new Fake(), {})
@@ -287,6 +299,24 @@ describe('reports keep secrets out', () => {
     const texts = [compareToJson(result, 'X'), compareToJUnit(result, 'X'), ...p.differences.map((d) => differenceLine(d))]
     for (const t of texts) for (const secret of ['tokOLD12345', 'tokIGN0987654', 'aaaaaaaa1', 'bbbbbbbb2', 'olds3cretval', 'news3cretval', 'opaqueRefresh99', 'hunter2hunter2']) expect(t).not.toContain(secret)
     expect(texts[0]).toContain('"Bo"') // ordinary values stay readable
+  })
+  describe('deferred minors R5 and R7', () => {
+    const run = (p: PairResult) => ({ pairs: [p], error: null, setupFailed: { old: false, new: false }, finalEnvironments: { old: null, new: null }, startEnvironments: { old: null, new: null }, durationMs: 1, stopped: 'done' as const, secrets: [] })
+    const texts = (p: PairResult, known: string[]) => [compareToJson(run(p), 'X', { known }), compareToJUnit(run(p), 'X', { known }), ...p.differences.map((d) => differenceLine(d, { known }))]
+    it('a known secret held as a number (an OTP) is hidden', () => {
+      const p = reclassifyPair({ key: 'p', name: 'Pin', path: '', setup: false, explicit: true, old: side([], '{"pin":482913,"n":1}'), new: side([], '{"pin":771204,"n":2}'), differences: [], truncated: 0, notes: [], state: 'matches' }, [])
+      for (const t of texts(p, ['482913', '771204'])) { expect(t).not.toContain('482913'); expect(t).not.toContain('771204') }
+      expect(texts(p, ['482913', '771204'])[0]).toContain('"new": 2') // other numbers stay
+    })
+    it('test names, query keys and codes, and a known value that holds a token pattern are hidden whole', () => {
+      const s = { ...side([], '{}'), url: 'http://old.test/cb?code=authCODE7788&key=AIzaKEY556677&page=2',
+        tests: [{ name: 'logged in as tester with pw-Kq7Zr Bearer abcdefghijk', passed: false, error: 'pw-Kq7Zr Bearer abcdefghijk' }] }
+      const p = reclassifyPair({ key: 'p', name: 'Cb', path: '', setup: false, explicit: true, old: s, new: s, differences: [], truncated: 0, notes: [], state: 'matches' }, [])
+      const json = compareToJson(run(p), 'X', { known: ['pw-Kq7Zr Bearer abcdefghijk'] })
+      for (const secret of ['authCODE7788', 'AIzaKEY556677', 'pw-Kq7Zr', 'abcdefghijk']) expect(json).not.toContain(secret)
+      expect(json).toContain('page=2')
+      expect(json).toContain('logged in as tester')
+    })
   })
   it('rating again after a rule change re-uses the diff (no parsing again)', () => {
     const p = pair()
