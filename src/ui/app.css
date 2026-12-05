@@ -1110,3 +1110,49 @@ body.resizingRows { cursor: row-resize; user-select: none; -webkit-user-select: 
   .aiHead { padding-top: 6px; padding-bottom: 2px; } .aiTitle > span, .aiUsage { display: none; } .aiNote { padding-block: 4px; } .aiLog { padding-block: 8px; } .aiAsk { padding-top: 6px; padding-bottom: 4px; } .aiFoot { min-height: 32px; padding-bottom: 4px; } }
 /* With the panel beside it, the request's title row has no room for the shortcut. */
 @media (max-width: 1700px) { .app[data-assistant="beside"] .titleRow kbd { display: none; } }
+
+/* ---------- Comparisons: an old and a new API side by side (tokens only, so every look picks it up) ---------- */
+.compareView { display: flex; flex-direction: column; gap: 12px; padding: 16px; min-height: 0; overflow: auto; flex: 1; }
+.compareTitle { margin: 0; font-size: 16px; font-weight: 600; }
+.compareBar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; padding: 12px; border: 1px solid var(--outline); border-radius: var(--radius); background: var(--surface); }
+.compareSide { display: flex; flex-direction: column; gap: 4px; min-width: 220px; flex: 1; }
+.compareSide textarea { min-height: 96px; font-family: var(--mono); font-size: 12px; }
+.compareStatus { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.compareSummary { color: var(--muted); font-size: 13px; }
+.compareNotice { color: var(--warn); background: var(--warn-soft); border-radius: 8px; padding: 8px 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.comparePair { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.compareCol { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.compareList { width: 100%; border-collapse: collapse; }
+.compareList:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.compareList th { text-align: left; font-weight: 500; color: var(--muted); padding: 4px 8px; border-bottom: 1px solid var(--outline); }
+.compareList td { padding: 4px 8px; border-bottom: 1px solid var(--outline); vertical-align: top; overflow-wrap: anywhere; }
+.compareList tr.new td:first-child { box-shadow: inset 3px 0 var(--danger); }
+.compareList tr.expected { color: var(--muted); }
+.compareList tr.expected td:first-child { box-shadow: inset 3px 0 var(--good); }
+.compareList tr.ignored { color: var(--faint); }
+.compareList tr.sel td { background: var(--primary-soft); }
+.compareActions { display: flex; gap: 4px; justify-content: flex-end; white-space: nowrap; }
+.compareTag { font-size: 11px; color: var(--muted); border: 1px solid var(--outline); border-radius: 999px; padding: 0 6px; }
+.pill.new { background: var(--danger-soft); color: var(--danger); }
+.pill.expected { background: var(--good-soft); color: var(--good); }
+.pill.ignored { background: var(--sunken); color: var(--faint); }
+.comparePanes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; min-height: 200px; }
+.comparePane { margin: 0; padding: 8px 0; max-height: 480px; overflow: auto; border: 1px solid var(--outline); border-radius: 8px; background: var(--field); }
+.comparePane .paneLine { display: block; padding: 0 8px; white-space: pre; }
+.comparePane .paneLine.del { background: var(--danger-soft); }
+.comparePane .paneLine.add { background: var(--good-soft); }
+.comparePane .paneLine.sel { box-shadow: inset 3px 0 var(--primary); }
+@media (max-width: 800px) { .comparePanes { grid-template-columns: 1fr; } }
+.compareReport { display: flex; flex-direction: column; gap: 8px; }
+.compareReport .compareList tbody[aria-label="Setup"] th { text-align: left; font-weight: 600; padding: 8px 8px 4px; }
+.compareReport .compareList tr.matches td:first-child { box-shadow: inset 3px 0 var(--good); }
+.compareReport .compareList tr.ignored { color: var(--faint); }
+.pill.matches { background: var(--good-soft); color: var(--good); }
+.compareSettings { border: 1px solid var(--outline); border-radius: var(--radius); background: var(--surface); }
+.compareSettings > summary { cursor: pointer; padding: 8px 12px; font-weight: 500; }
+.compareSettingsBody { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px; }
+.compareSettingsBody h3 { margin: 8px 0 0; font-weight: 600; }
+.compareEnvs { display: flex; flex-wrap: wrap; gap: 12px; }
+.compareEnvs .field { display: flex; flex-direction: column; gap: 4px; min-width: 200px; }
+.compareRules { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.compareRules li { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--outline); }

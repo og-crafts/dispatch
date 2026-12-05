@@ -11,6 +11,7 @@ import { CodeArea } from './CodeArea'
 import { VarsHelp } from './VarsHelp'
 import { CodePanel } from './CodePanel'
 import { ParameterizePanel } from './Parameterize'
+import { compareWith } from './CompareView'
 import { ProtocolPicker } from './RealtimePane'
 import type { WorkspaceApi } from './useWorkspace'
 
@@ -108,6 +109,8 @@ export function RequestPane({ ws, onSave, notify, authActions, scriptHelp, rende
               <span>Share as HTML…</span></button>}
             <button type="button" role="menuitem" onClick={(e) => { closeMenu(e); setParamOpen(true) }} title="Turn hard-coded values into variables">
               <span>Parameterize…</span></button>
+            {ws.saved && (draft.protocol === 'http' || draft.protocol === 'browser') && <button type="button" role="menuitem" onClick={(e) => { closeMenu(e); if (ws.saved) void compareWith(ws, ws.saved.id, ws.saved.name) }} title="Run this request against an old and a new API and see how the responses differ">
+              <span>Compare with…</span></button>}
           </div>
         </details>
         {/* A saved request with nothing changed has nothing to save: the button waits for the next edit. */}

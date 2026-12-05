@@ -18,6 +18,7 @@ import { WorkerEngine } from '../core/workerEngine'
 import { type Scope, ruleFor, setVar, withRule, withoutRule } from '../core/extract'
 import { type Flow, type FlowRun, type FlowStep, newFlow, runFlow } from '../core/flows'
 import { type Comparison, newComparison } from '../core/compare'
+import { runComparison, type CompareRunResult, type PairResult } from '../core/compareRun'
 import { FAKE } from '../core/fake'
 import { authPipeline } from '../core/auth'
 import { effectiveAuth } from '../core/prepare'
@@ -714,6 +715,37 @@ export function useWorkspace(opts: WorkspaceOptions = {}) {
     setView((v) => (v.kind === 'compare' && v.id === id ? { kind: 'request' } : v))
     if (c) toTrash(`“${c.name}”`, { comparisons: [c] })
   }, [toTrash]) // eslint-disable-line react-hooks/exhaustive-deps
+  /** Runs a comparison. Each side gets a cookie jar of its own for the run, seeded from its environment's jar and
+   * dropped afterwards; each side's environment variables are saved to its own environment (not when both sides use
+   * the same one: the two would overwrite each other). Collection variables and globals are not saved. */
+  const runComparisonNow = useCallback(async (c: Comparison, o: { only?: string[]; allowWrites: boolean }, onPair: (r: PairResult) => void, signal?: AbortSignal): Promise<CompareRunResult> => {
+    const run = uid()
+    const space = settingsRef.current.activeSpaceId
+    const keyFor = (side: 'old' | 'new') => `compare:${run}:${side}`
+    for (const side of ['old', 'new'] as const) {
+      const envId = side === 'old' ? c.oldEnvId : c.newEnvId
+      const seed = jars.get(jarKey(envId && environmentsRef.current.some((e) => e.id === envId) ? envId : null, space)).entries()
+      if (seed.length) jars.get(keyFor(side)).load(seed)
+    }
+    try {
+      const r = await runComparison({
+        comparison: c, collections: collectionsRef.current, folders: foldersRef.current, requests: requestsRef.current,
+        environments: environmentsRef.current, globals: globalsRef.current, settings: settingsRef.current, history,
+        allowWrites: o.allowWrites, only: o.only, jarFor: keyFor,
+      }, transport, pipelineRef.current, { onPair, signal })
+      for (const side of ['old', 'new'] as const) {
+        const id = side === 'old' ? c.oldEnvId : c.newEnvId
+        const after = r.finalEnvironments[side], before = r.startEnvironments[side]
+        if (id && after && before) await keepVars({ environment: { id, before, after } })
+      }
+      const counts = r.pairs.filter((p) => !p.setup)
+      log([{ level: r.error || counts.some((p) => p.state === 'new' || p.state === 'error') ? 'error' : 'info', at: Date.now(), source: 'compare',
+        text: `${c.name}: ${r.error ?? `${counts.filter((p) => p.state === 'matches' || p.state === 'expected').length} of ${counts.length} match (${r.durationMs} ms)`}` }])
+      return r
+    } finally {
+      jars.delete(keyFor('old')); jars.delete(keyFor('new'))
+    }
+  }, [transport, history, keepVars, log]) // eslint-disable-line react-hooks/exhaustive-deps
   const visibleComparisons = useMemo(() => comparisons.filter((c) => spaceOf(c) === activeSpaceId), [comparisons, activeSpaceId])
   const visibleEnvironments = useMemo(() => environments.filter((e) => spaceOf(e) === activeSpaceId), [environments, activeSpaceId])
   const saveSpaces = useCallback(async (next: Space[]) => { setSpacesState(next); await db.putSpaces(next) }, [])
@@ -1259,7 +1291,7 @@ export function useWorkspace(opts: WorkspaceOptions = {}) {
     applyProposal, undoProposal, isUnsaved, recordNow,
     trash, undoDelete, backups, backupNow, restoreBackup, placeItems, sortByName, copyItems, saveTabTo, removeRequests, replaceCollection,
     flows: visibleFlows, allFlows: flows, addFlow, updateFlow, duplicateFlow, duplicateCollection, removeFlow, runFlowNow,
-    comparisons: visibleComparisons, allComparisons: comparisons, addComparison, updateComparison, duplicateComparison, removeComparison,
+    comparisons: visibleComparisons, allComparisons: comparisons, addComparison, updateComparison, duplicateComparison, removeComparison, runComparisonNow,
     spaces, activeSpaceId, switchSpace, addSpace, addSpaceFrom, setSpaceFolder, setSpaceFolderId, renameSpace, removeSpace, moveToSpace, setSpaceAi, setSpaceSecrets,
     replaceSpaceContents, folderStatus, setFolderStatus,
     /** Everything, across workspaces (exports, backups, file sync). The plain lists below are this workspace's. */

@@ -6,7 +6,7 @@
  * Setup requests run first on each side, any method; other writes run only when allowed.
  */
 import { planPairs, type Comparison, type PlannedPair, type Side } from './compare'
-import { classify, diffPayloads, rulesFor, type Classified, type Payload } from './jsonDiff'
+import { classify, diffPayloads, rulesFor, type Classified, type Payload, type Rule } from './jsonDiff'
 import { execute, isWriteMethod, sendOptions, type Pipeline, type RunContext } from './runtime'
 import type { Transport } from './transport'
 import { uid, type Collection, type Environment, type Folder, type HistoryEntry, type KV, type RequestDef, type Settings, type TestResult } from './types'
@@ -76,6 +76,22 @@ export function pairState(r: Pick<PairResult, 'old' | 'new' | 'differences' | 's
   if (r.differences.some((d) => d.state === 'new')) return 'new'
   if (r.differences.some((d) => d.state === 'expected')) return 'expected'
   return 'matches'
+}
+
+/** Diffs a pair's two payloads under the rules that apply to it. */
+function diffPair(oldP: Payload, newP: Payload, all: Rule[], key: string) {
+  const rules = rulesFor(all, key)
+  const keys = Object.fromEntries(rules.flatMap((x) => (x.kind === 'arrayKey' ? [[x.path, x.key] as const] : [])))
+  const d = diffPayloads(oldP, newP, keys)
+  return { differences: classify(d, oldP, newP, rules), truncated: d.truncated, notes: d.notes }
+}
+
+/** A saved result rated again under the rules as they are now (after Accept or Ignore), without sending again.
+ * Setup pairs and pairs without both payloads come back as they were. */
+export function reclassifyPair(p: PairResult, rules: Rule[]): PairResult {
+  if (p.setup || !p.old.payload || !p.new.payload || p.old.skipped || p.new.skipped) return p
+  const out = { ...p, ...diffPair(p.old.payload, p.new.payload, rules, p.key) }
+  return { ...out, state: pairState(out) }
 }
 
 interface SideState { environment: Environment | null; collections: Map<string, Collection>; globals: KV[]; locals: Map<string, string> }
@@ -176,14 +192,7 @@ export async function runComparison(cfg: CompareRunConfig, transport: Transport,
       if (setupFailedOn(newR)) result.setupFailed.new = true
       return { ...out, state: st }
     }
-    if (oldR.payload && newR.payload && !oldR.skipped && !newR.skipped) {
-      const rules = rulesFor(c.rules, p.key)
-      const keys = Object.fromEntries(rules.flatMap((x) => (x.kind === 'arrayKey' ? [[x.path, x.key] as const] : [])))
-      const d = diffPayloads(oldR.payload, newR.payload, keys)
-      out.differences = classify(d, oldR.payload, newR.payload, rules)
-      out.truncated = d.truncated
-      out.notes = d.notes
-    }
+    if (oldR.payload && newR.payload && !oldR.skipped && !newR.skipped) Object.assign(out, diffPair(oldR.payload, newR.payload, c.rules, p.key))
     return { ...out, state: pairState(out) }
   }
 }
