@@ -574,6 +574,15 @@ describe('a folder’s version that was worked out earlier', () => {
     expect((await db.listCollections()).map((x) => x.id)).toEqual([c.id])
     expect((await db.listRequests()).length).toBe(2)
   })
+  it('does not remove a comparison added after the folder was read', async () => {
+    await seed(); const h = await mount()
+    const old = h.current
+    const added = await act(() => h.current.addComparison({ name: 'Added meanwhile' }))
+    await act(async () => { await old.replaceSpaceContents(DEFAULT_SPACE.id, { collections: [], folders: [], requests: [], environments: [], flows: [], comparisons: [] }, { trashLabel: 'x' }) })
+    expect((await db.listComparisons()).map((x) => x.id)).toEqual([added.id])
+    expect(h.current.allComparisons.map((x) => x.id)).toEqual([added.id])
+    expect(JSON.stringify(h.current.trash)).not.toContain(added.id)
+  })
   it('of one collection is not taken in over a later write', async () => {
     const { c, r2 } = await seed(); const h = await mount()
     const old = h.current

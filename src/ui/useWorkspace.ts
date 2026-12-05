@@ -1053,7 +1053,7 @@ export function useWorkspace(opts: WorkspaceOptions = {}) {
     const goneFlows = flows.filter((f) => inSpace(f) && !w.flows.some((x) => x.id === f.id)).map((f) => f.id)
     // A folder read without comparisons (an older caller) leaves this workspace's comparisons alone.
     const wComps = w.comparisons
-    const goneComps = wComps ? comparisonsRef.current.filter((c) => inSpace(c) && !wComps.some((x) => x.id === c.id)).map((c) => c.id) : []
+    const goneComps = wComps ? comparisons.filter((c) => inSpace(c) && !wComps.some((x) => x.id === c.id) && comparisonsRef.current.some((x) => x.id === c.id && inSpace(x))).map((c) => c.id) : []
     if (opts.trashLabel) {
       const spaceCols = new Set(collections.filter((c) => inSpace(c) && !c.linkedDir).map((c) => c.id))
       const keep = new Set(w.requests.map((r) => r.id))
@@ -1063,7 +1063,7 @@ export function useWorkspace(opts: WorkspaceOptions = {}) {
         requests: requests.filter((r) => r.collectionId && spaceCols.has(r.collectionId) && !keep.has(r.id)),
         environments: environments.filter((e) => goneEnvs.includes(e.id)),
         flows: flows.filter((f) => goneFlows.includes(f.id)),
-        comparisons: comparisonsRef.current.filter((c) => goneComps.includes(c.id)),
+        comparisons: comparisons.filter((c) => goneComps.includes(c.id)),
       }
       if (gone.collections!.length || gone.requests!.length || gone.environments!.length || gone.flows!.length || gone.comparisons!.length) toTrash(opts.trashLabel, gone)
     }
@@ -1086,7 +1086,7 @@ export function useWorkspace(opts: WorkspaceOptions = {}) {
     if (settingsRef.current.activeEnvId && goneEnvs.includes(settingsRef.current.activeEnvId)) setSettings({ activeEnvId: null })
     setView((v) => ((v.kind === 'flow' && goneFlows.includes(v.id)) || (v.kind === 'compare' && goneComps.includes(v.id)) ? { kind: 'request' } : v))
     return true
-  }), [collections, folders, requests, environments, flows, setSettings, toTrash, inTurn]) // eslint-disable-line react-hooks/exhaustive-deps
+  }), [collections, folders, requests, environments, flows, comparisons, setSettings, toTrash, inTurn]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const replaceCollection = useCallback((w: Workspace, opts: FromFolder = {}) => inTurn(async () => {
     if (opts.ifUnchanged && !unchanged()) return false
