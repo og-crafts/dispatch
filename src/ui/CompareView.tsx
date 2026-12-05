@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { acceptFrom, ignoreInstead, planPairs, secretHits, type Comparison, type ExplicitPair, type PlannedPair, type Side } from '../core/compare'
-import { isWrite, reclassifyPair, type PairResult } from '../core/compareRun'
+import { reclassifyPair, sendsWrite, type PairResult } from '../core/compareRun'
 import { inList, type Classified, type Json } from '../core/jsonDiff'
 import { uid } from '../core/types'
 import { ComparePanes } from './ComparePanes'
@@ -105,7 +105,7 @@ export function PairView({ ws, comparison: c, pair, onBack, initial, onResult }:
 
   const status = result?.old.payload && result.new.payload ? (result.old.payload.status === result.new.payload.status ? `Status ${result.old.payload.status} = ${result.new.payload.status}` : `Status ${result.old.payload.status} → ${result.new.payload.status}`) : null
   const sideText = (s: PairResult['old']) => s.skipped === 'writes' ? 'not sent: writes are off for this comparison' : s.skipped === 'missing' ? 'what it points at no longer exists' : s.skipped === 'setup-failed' ? 'not sent: setup failed on this side' : s.skipped === 'script' ? 'skipped by its pre-request script' : s.error
-  const writeOff = !c.allowWrites && [pair.old, pair.new].some((s) => s.kind === 'request' && isWrite(ws.requests.find((r) => r.id === s.requestId)?.method ?? 'GET'))
+  const writeOff = !c.allowWrites && [pair.old, pair.new].some((s) => s.kind === 'request' && sendsWrite(ws.requests.find((r) => r.id === s.requestId)))
   const ready = [pair.old, pair.new].every((s) => s.kind !== 'request' || s.requestId)
 
   return (
@@ -124,7 +124,7 @@ export function PairView({ ws, comparison: c, pair, onBack, initial, onResult }:
         </div>
         <button type="button" className="btn primary" disabled={running || !ready} onClick={() => void run()}>{running ? 'Comparing…' : 'Compare'}</button>
       </div>
-      {writeOff && <p className="muted small">This pair sends a write (POST, PUT, PATCH or DELETE), so it’s skipped while writes are off for this comparison.</p>}
+      {writeOff && <p className="muted small">This pair sends a write (POST, PUT, PATCH or DELETE, or a browser login), so it’s skipped while writes are off for this comparison.</p>}
       {hits.map((h) => (
         <p key={`${h.where}:${h.path}`} className="compareNotice small" role="note">
           <code>{h.path}</code> looks like a secret and will be saved with this comparison (also in a linked workspace folder).{' '}

@@ -82,7 +82,7 @@ Flow options (also -e, -g, --env-var, -k, --timeout, --json from above):
 
 Compare options (also -g, --env-var, -k, --timeout, --json, --junit from above):
       --comparison <name>      comparison to run (default: the only/first one)
-      --allow-writes           also run POST, PUT, PATCH and DELETE pairs (they change data on both sides)
+      --allow-writes           also run POST, PUT, PATCH, DELETE and browser-login pairs (they change data on both sides)
 
 Secrets in CI (workspace and collection folders keep secret values out of the files):
   DISPATCH_SECRET_<KEY>        fills the secret variable <key> (environments and collection variables). The name is
@@ -326,7 +326,7 @@ async function main(argv: string[]): Promise<number> {
     const ro = { known: new Set(known) }
     const learn = (xs: string[]) => { for (const x of xs) ro.known.add(x) }
     console.log(bold(`Comparison: ${cmp.name}`), dim(`old: ${envName(cmp.oldEnvId)}, new: ${envName(cmp.newEnvId)}`))
-    if (allowWrites) console.log(yellow(`POST, PUT, PATCH and DELETE will create, change or delete data on ${envName(cmp.oldEnvId)}${cmp.oldEnvId === cmp.newEnvId ? '' : ` and on ${envName(cmp.newEnvId)}`}.`))
+    if (allowWrites) console.log(yellow(`POST, PUT, PATCH, DELETE and browser logins will create, change or delete data on ${envName(cmp.oldEnvId)}${cmp.oldEnvId === cmp.newEnvId ? '' : ` and on ${envName(cmp.newEnvId)}`}.`))
     const r = await runComparison({ comparison: cmp, collections: ws.collections, folders: ws.folders, requests: ws.requests, environments, globals, settings, allowWrites }, transport, pipeline, {
       onPair: (p, _done, _total, secrets) => {
         learn(secrets)

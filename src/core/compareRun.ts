@@ -18,6 +18,10 @@ export type SideName = 'old' | 'new'
 
 export const isWrite = isWriteMethod
 
+/** Whether sending this request counts as a write while writes are off: POST, PUT, PATCH, DELETE, and anything that
+ * isn't plain HTTP (a browser login fills in forms and presses buttons). */
+export const sendsWrite = (r: RequestDef | undefined): boolean => !!r && (r.protocol === 'http' ? isWrite(r.method) : true)
+
 export interface SideResult {
   payload: Payload | null
   timeMs: number | null
@@ -190,10 +194,7 @@ export async function runComparison(cfg: CompareRunConfig, transport: Transport,
   }
 
   /** What a side would send, for the write gate: browser logins and other protocols count as writes. */
-  const methodOf = (sd: Side) => {
-    const r = sd.kind === 'request' ? byId.get(sd.requestId) : undefined
-    return !r ? 'GET' : r.protocol === 'http' ? r.method : 'WRITE'
-  }
+  const writes = (sd: Side) => sendsWrite(sd.kind === 'request' ? byId.get(sd.requestId) : undefined)
 
   for (const p of plan) {
     if (hooks.signal?.aborted) { result.stopped = 'cancelled'; break }
@@ -210,7 +211,7 @@ export async function runComparison(cfg: CompareRunConfig, transport: Transport,
 
   async function runPair(p: PlannedPair): Promise<PairResult> {
     const base = { key: p.key, name: p.name, path: p.path, setup: p.setup, explicit: p.explicit, differences: [] as Classified[], truncated: 0, notes: [] as string[] }
-    if (!p.setup && !cfg.allowWrites && (isWrite(methodOf(p.old)) || isWrite(methodOf(p.new)))) {
+    if (!p.setup && !cfg.allowWrites && (writes(p.old) || writes(p.new))) {
       const out = { ...base, old: blank('writes'), new: blank('writes') }
       return { ...out, state: pairState(out) }
     }

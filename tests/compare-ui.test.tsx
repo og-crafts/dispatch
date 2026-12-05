@@ -45,6 +45,15 @@ const rowOf = (path: string) => rows().find((r) => r.querySelector('td')!.textCo
 const stored = () => ws.allComparisons[0]
 
 describe('the pair view', () => {
+  it('a browser login on either side counts as a write, as in the run', async () => {
+    const login = { ...newRequest({ name: 'Login', url: 'https://old.test/login', collectionId: user.collectionId, sort: 2 }), protocol: 'browser' as const }
+    await db.putRequest(login)
+    const c = newComparison('Logins', { pairs: [{ id: 'p1', old: { kind: 'request', requestId: login.id }, new: { kind: 'payload', status: 200, headers: [], body: '{}' } }] })
+    await db.putComparison(c)
+    render(<Screen id={c.id} />)
+    await screen.findByRole('button', { name: 'Compare' })
+    expect(screen.getByText(/skipped while writes are off/)).toBeTruthy()
+  })
   it('paste a reference and compare', async () => {
     body = '{"a":2}'
     const c = newComparison('Ref', { pairs: [{ id: 'p1', old: { kind: 'request', requestId: user.id }, new: { kind: 'request', requestId: '' } }] })

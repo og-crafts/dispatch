@@ -24,7 +24,7 @@ const envName = (ws: WorkspaceApi, id: string | null) => (id ? ws.allEnvironment
 /** The line shown wherever writes are on: what they can do, and where. */
 export function writesWarning(ws: WorkspaceApi, c: Comparison): string {
   const a = envName(ws, c.oldEnvId), b = envName(ws, c.newEnvId)
-  return `POST, PUT, PATCH and DELETE will create, change or delete data on ${a === b ? a : `${a} and on ${b}`}.`
+  return `POST, PUT, PATCH, DELETE and browser logins will create, change or delete data on ${a === b ? a : `${a} and on ${b}`}.`
 }
 
 /** One side's environment; an environment that's gone stays shown until another is picked. */
@@ -79,7 +79,7 @@ export function CompareSettings({ ws, c, plan, envs }: { ws: WorkspaceApi; c: Co
         </div>
         <label className="check">
           <input type="checkbox" checked={c.allowWrites} onChange={(e) => save({ ...c, allowWrites: e.target.checked })} />
-          Also run POST, PUT, PATCH and DELETE
+          Also run POST, PUT, PATCH, DELETE and browser logins
         </label>
         {c.allowWrites ? <p className="compareNotice small">{writesWarning(ws, c)}</p>
           : <p className="muted small">Off: pairs that would write are listed as skipped. Setup requests always run.</p>}

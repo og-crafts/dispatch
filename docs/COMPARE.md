@@ -66,7 +66,7 @@ When both sides use the same environment, nothing is saved, because the two woul
 ## Writes are off by default
 
 A comparison sends GET and HEAD only. Pairs with POST, PUT, PATCH or DELETE (and browser logins) are listed as
-*skipped (writes off)*. Turn on **Also run POST, PUT, PATCH and DELETE** in Settings only when changing data is fine:
+*skipped (writes off)*. Turn on **Also run POST, PUT, PATCH, DELETE and browser logins** in Settings only when changing data is fine:
 the warning names both environments, and the report repeats it. Setup requests always run.
 
 ## Secrets
@@ -80,7 +80,7 @@ token), a notice offers **Ignore this path instead**, which removes the value an
 ```
 dispatch-run compare <file|folder> [options]
       --comparison <name>      comparison to run (default: the only/first one)
-      --allow-writes           also run POST, PUT, PATCH and DELETE pairs (they change data on both sides)
+      --allow-writes           also run POST, PUT, PATCH, DELETE and browser-login pairs (they change data on both sides)
   -g, --globals <file>         Postman globals or Dispatch backup with globals
       --env-var <key=value>    set a variable on both sides (repeatable)
   -k, --insecure               accept self-signed TLS certificates

@@ -67,9 +67,9 @@ describe('the report', () => {
   })
   it('writes off shows skipped and the toggle warns with both environment names', async () => {
     await open()
-    const warning = 'POST, PUT, PATCH and DELETE will create, change or delete data on Legacy and on V2.'
+    const warning = 'POST, PUT, PATCH, DELETE and browser logins will create, change or delete data on Legacy and on V2.'
     expect(screen.queryByText(warning)).toBeNull()
-    await act(async () => { fireEvent.click(screen.getByRole('checkbox', { name: 'Also run POST, PUT, PATCH and DELETE' })) })
+    await act(async () => { fireEvent.click(screen.getByRole('checkbox', { name: 'Also run POST, PUT, PATCH, DELETE and browser logins' })) })
     await waitFor(() => expect(stored().allowWrites).toBe(true))
     expect(screen.getAllByText(warning)).toHaveLength(2) // in the settings and above the report
     await run()
