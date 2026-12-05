@@ -131,6 +131,16 @@ describe('the report', () => {
   })
 })
 
+describe('a scope that was deleted', () => {
+  it('the report and the settings say the folder is gone, and nothing from it runs', async () => {
+    await db.putComparison({ ...comparison, scope: { collectionId: comparison.scope!.collectionId, folderId: 'deleted-folder' } })
+    render(<Screen />)
+    const notes = await screen.findAllByText('The folder this comparison runs was deleted. Pick another one in Settings.')
+    expect(notes.length).toBeGreaterThan(0)
+    expect(screen.queryByRole('button', { name: 'A' })).toBeNull()
+  })
+})
+
 describe('settings', () => {
   it('orphaned rules are listed with Delete', async () => {
     comparison.rules.push({ id: 'gone', pairKey: 'req:gone', kind: 'ignore', path: 'id' })

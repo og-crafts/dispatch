@@ -117,7 +117,8 @@ export function planPairs(c: Comparison, w: World): PlannedPair[] {
   const out: PlannedPair[] = []
   const placed = new Set<string>()
   const col = c.scope && w.collections.find((x) => x.id === c.scope!.collectionId)
-  if (col) {
+  // A folder that's gone runs nothing (not the whole collection); scopeProblem says so.
+  if (col && !(c.scope!.folderId && !w.folders.some((f) => f.id === c.scope!.folderId))) {
     for (const it of collectItems(col, c.scope!.folderId, w.folders, w.requests)) {
       const id = it.request.id
       const p = c.pairs.find((x) => requestOf(x.old) === id || requestOf(x.new) === id)
@@ -128,6 +129,14 @@ export function planPairs(c: Comparison, w: World): PlannedPair[] {
   }
   for (const p of c.pairs) if (!placed.has(p.id)) out.push(explicit(p))
   return out
+}
+
+/** Why the comparison's collection scope runs nothing: its collection or folder was deleted. */
+export function scopeProblem(c: Comparison, w: Pick<World, 'collections' | 'folders'>): string | null {
+  if (!c.scope) return null
+  if (!w.collections.some((x) => x.id === c.scope!.collectionId)) return 'The collection this comparison runs was deleted. Pick another one in Settings.'
+  if (c.scope.folderId && !w.folders.some((f) => f.id === c.scope!.folderId)) return 'The folder this comparison runs was deleted. Pick another one in Settings.'
+  return null
 }
 
 /** Rules for pairs that are no longer part of the comparison (shown in its settings, never applied elsewhere). */
