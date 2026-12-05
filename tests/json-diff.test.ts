@@ -140,3 +140,12 @@ describe('path edge cases (deferred minors)', () => {
     expect(inList('users[id=4].role')).toBe(true)
   })
 })
+
+describe('limits (deferred minors)', () => {
+  it('notes stop at 20 and say how many more lists there were', () => {
+    const lists = Array.from({ length: 50 }, () => ({ items: [{ n: 1 }] }))
+    const r = diffPayloads(p({ list: lists }), p({ list: lists }), { 'list[*].items': 'id' })
+    expect(r.notes).toHaveLength(21)
+    expect(r.notes[20]).toBe('and 30 more lists compared by position')
+  })
+})

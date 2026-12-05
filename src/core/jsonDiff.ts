@@ -20,6 +20,7 @@ export interface Difference { path: string; kind: DiffKind; old?: Json; new?: Js
 export interface DiffResult { differences: Difference[]; truncated: number; notes: string[] }
 
 export const MAX_DIFFERENCES = 1000
+export const MAX_NOTES = 20
 
 export type Accepted =
   | { change: 'removed' | 'added'; path: string }
@@ -239,6 +240,7 @@ export function diffPayloads(a: Payload, b: Payload, arrayKeys: Record<string, s
     return res
   }
   const keyRules = Object.entries(arrayKeys)
+  let extraNotes = 0
   // Depth-first in document order, with an explicit stack.
   const stack: { x: Json; y: Json; segs: Segment[] }[] = [{ x: ja.v, y: jb.v, segs: [] }]
   while (stack.length) {
@@ -259,7 +261,7 @@ export function diffPayloads(a: Payload, b: Payload, arrayKeys: Record<string, s
       const ax = x as Json[], ay = y as Json[]
       const rule = keyRules.find(([pat]) => matchPath(pat, path))
       const byKey = rule ? keyed(ax, ay, rule[1]) : null
-      if (rule && !byKey) res.notes.push(`${path}: compared by position (the key “${rule[1]}” is missing or repeated)`)
+      if (rule && !byKey) { if (res.notes.length < MAX_NOTES) res.notes.push(`${path}: compared by position (the key “${rule[1]}” is missing or repeated)`); else extraNotes++ }
       const next: typeof stack = []
       if (byKey) {
         const [ma, mb] = byKey
@@ -278,6 +280,7 @@ export function diffPayloads(a: Payload, b: Payload, arrayKeys: Record<string, s
       for (let i = next.length - 1; i >= 0; i--) stack.push(next[i])
     } else if (x !== y) add({ path, kind: 'changed', old: x, new: y })
   }
+  if (extraNotes) res.notes.push(`and ${extraNotes} more list${extraNotes === 1 ? '' : 's'} compared by position`)
   return res
 }
 

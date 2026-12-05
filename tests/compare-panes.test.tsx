@@ -1,7 +1,7 @@
 /** The payload panes on large payloads: each body is parsed once, not once per marked line. */
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, render } from '@testing-library/react'
-import { ComparePanes } from '../src/ui/ComparePanes'
+import { ComparePanes, printLines } from '../src/ui/ComparePanes'
 import { browserJar } from '../src/core/browserPipeline'
 import { CookieTransport } from '../src/core/transport'
 import { CookieJar } from '../src/core/cookies'
@@ -31,4 +31,13 @@ it('a browser login in a comparison keeps its cookies in its side’s jar (CLI a
   const jar = browserJar(t)
   expect(jar({ environment: env, collection: null, folders: [], globals: [], sideJar: 'compare:r:old' })).toBe(jars.get('compare:r:old'))
   expect(jar({ environment: env, collection: null, folders: [], globals: [] })).toBe(jars.get(env.id))
+})
+
+it('a payload longer than the pane shows says so on its last line', () => {
+  const big = JSON.stringify(Array.from({ length: 30000 }, (_, i) => i))
+  const lines = printLines(big)
+  expect(lines.at(-1)!.text).toMatch(/^… only the first 20 000 lines are shown$/)
+  const plain = printLines(Array.from({ length: 25000 }, () => 'x').join('\n'))
+  expect(plain.at(-1)!.text).toMatch(/only the first 20 000 lines are shown/)
+  expect(printLines('{"a":1}').at(-1)!.text).toBe('}')
 })
