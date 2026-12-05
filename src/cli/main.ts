@@ -17,8 +17,7 @@ import { runLoad, samplesCsv, verdict } from '../core/load'
 import { InlineEngine, scriptPipeline } from '../core/scriptPipeline'
 import { CookieTransport, FetchTransport } from '../core/transport'
 import { CookieJar } from '../core/cookies'
-import { compareToJUnit, compareToJson, differenceLine, pairStateText, runComparison, scrubText } from '../core/compareRun'
-import { isSecretName } from '../core/share'
+import { compareToJUnit, compareToJson, differenceLine, heldName, pairStateText, runComparison, scrubText } from '../core/compareRun'
 import { authPipeline } from '../core/auth'
 import { browserHook, browserJar } from '../core/browserPipeline'
 import { nodeLauncher } from '../node/browserLauncher'
@@ -322,7 +321,7 @@ async function main(argv: string[]): Promise<number> {
     const envName = (id: string | null) => (id ? ws.environments.find((e) => e.id === id)?.name ?? '(deleted environment)' : 'no environment')
     const allowWrites = !!opts['allow-writes']
     // Secret values (filled from DISPATCH_SECRET_*) never reach the console or the reports.
-    const known = [...environments.flatMap((e) => e.variables), ...ws.collections.flatMap((c) => c.variables ?? []), ...globals].filter((v) => v.secret || isSecretName(v.key)).map((v) => v.value).filter(Boolean)
+    const known = [...environments.flatMap((e) => e.variables), ...ws.collections.flatMap((c) => c.variables ?? []), ...globals].filter((v) => v.secret || heldName(v.key)).map((v) => v.value).filter(Boolean)
     const ro = { known: new Set(known) }
     const learn = (xs: string[]) => { for (const x of xs) ro.known.add(x) }
     console.log(bold(`Comparison: ${cmp.name}`), dim(`old: ${envName(cmp.oldEnvId)}, new: ${envName(cmp.newEnvId)}`))

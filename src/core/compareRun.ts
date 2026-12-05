@@ -5,12 +5,15 @@
  * variables and (through `jarFor`) cookie jar, so a token the old side logs in with never reaches the new side.
  * Setup requests run first on each side, any method; other writes run only when allowed.
  */
-import { looksSecret, planPairs, type Comparison, type PlannedPair, type Side } from './compare'
+import { looksSecret, planPairs, scopeProblem, type Comparison, type PlannedPair, type Side } from './compare'
 import { classify, diffPayloads, parsePath, rulesFor, type Classified, type DiffResult, type Json, type Payload, type Rule } from './jsonDiff'
 import { Redactor } from './mcpLogs'
-import { HIDDEN } from './mcpWorkspace'
+import { AUTH_SECRETS, HIDDEN } from './mcpWorkspace'
 import { isSecretName } from './share'
-import { execute, isWriteMethod, sendOptions, type Pipeline, type RunContext } from './runtime'
+import { execute, folderChain, isWriteMethod, prepareContext, sendOptions, type Pipeline, type RunContext } from './runtime'
+import { fillAuth } from './auth'
+import { effectiveAuth, scopeFor } from './prepare'
+import { interpolate } from './vars'
 import type { Transport } from './transport'
 import { uid, type Auth, type Collection, type Environment, type Folder, type HistoryEntry, type KV, type RequestDef, type Settings, type TestResult } from './types'
 
@@ -120,7 +123,8 @@ export function reclassifyPair(p: PairResult, rules: Rule[]): PairResult {
 
 /** What one side has during a run: its own copies, so nothing it sets or refreshes reaches the other side. OAuth
  * tokens refreshed while sending stay with the side (folders and collections in their copies, a request's in
- * `requestAuth`), so a rotating refresh token isn't spent twice. */
+ * `requestAuth`), so a side doesn't spend a rotating refresh token twice. Both sides still start from the same stored
+ * token: with one token server and a rotating refresh token, the second side's refresh can be refused. */
 interface SideState { environment: Environment | null; collections: Map<string, Collection>; folders: Folder[]; requestAuth: Map<string, Partial<Auth>>; globals: KV[]; locals: Map<string, string> }
 
 const blank = (skipped: SideResult['skipped'] = null, error: string | null = null): SideResult =>
@@ -154,10 +158,27 @@ export async function runComparison(cfg: CompareRunConfig, transport: Transport,
     return [...held]
   }
   /** What a request was sent with: a token a script set and replaced within one pair is still known. */
+  const keep = (v: string) => { if (v.trim().length >= 4 && !COMMON_WORD.test(v.trim())) held.add(v) }
   const heldFromSent = (headers: [string, string][]) => {
-    for (const [k, v] of headers) if (v && (SENT_SECRET.test(k) || heldName(k))) { held.add(v); held.add(v.replace(/^(Bearer|Basic|Digest|Token)\s+/i, '')) }
+    for (const [k, v] of headers) {
+      if (!v || !(SENT_SECRET.test(k) || heldName(k))) continue
+      const bare = v.replace(/^(Bearer|Basic|Digest|Token)\s*/i, '')
+      if (bare.trim()) { keep(v); keep(bare) }
+    }
+  }
+  /** The credentials of the auth a request was sent with, filled in; an API key sent in the query as it was sent. */
+  const heldFromAuth = (r: RequestDef, ctx: RunContext, sentUrl: string) => {
+    const a = effectiveAuth(r, ctx.collection, folderChain(ctx.folders, r.folderId))
+    if (!a) return
+    const filled = fillAuth(a, (t) => interpolate(t, scopeFor(prepareContext(ctx, r))))
+    for (const [k, v] of Object.entries(filled)) if (typeof v === 'string' && AUTH_SECRETS.has(k)) keep(v)
+    if (filled.kind === 'apikey' && filled.in === 'query' && filled.key) {
+      try { const v = new URL(sentUrl).searchParams.get(filled.key); if (v) keep(v) } catch { /* not a URL */ }
+    }
   }
 
+  const scope = scopeProblem(c, cfg)
+  if (scope) { result.error = scope; return result }
   let plan = planPairs(c, cfg)
   if (cfg.only) { const only = new Set(cfg.only); plan = plan.filter((p) => p.setup || only.has(p.key)) }
   plan = [...plan.filter((p) => p.setup), ...plan.filter((p) => !p.setup)]
@@ -177,11 +198,13 @@ export async function runComparison(cfg: CompareRunConfig, transport: Transport,
     s.folders = ctx.folders
     if (ctx.collection) s.collections.set(ctx.collection.id, ctx.collection)
     if (x.authUpdate?.owner === 'request') s.requestAuth.set(r.id, { ...refreshed, ...x.authUpdate.patch })
-    for (const v of Object.values(x.authUpdate?.patch ?? {})) if (typeof v === 'string' && v) held.add(v)
+    for (const v of Object.values(x.authUpdate?.patch ?? {})) if (typeof v === 'string') keep(v)
     if (x.changes.environment && s.environment) s.environment = { ...s.environment, variables: x.changes.environment }
     if (x.changes.collection && ctx.collection) s.collections.set(ctx.collection.id, { ...ctx.collection, variables: x.changes.collection })
     if (x.changes.globals) s.globals = x.changes.globals
-    heldFromSent(x.sent.headers); secretsNow()
+    heldFromSent(x.sent.headers)
+    heldFromAuth(r, { ...ctx, environment: s.environment, globals: s.globals, locals: s.locals }, x.sent.url)
+    secretsNow()
     return {
       payload: x.response ? fromResponse(x.response) : null, timeMs: x.response?.timeMs ?? null,
       error: x.skipped || x.writeBlocked ? null : x.error, skipped: x.writeBlocked ? 'writes' : x.skipped ? 'script' : null, tests: x.tests, url: x.sent.url, method: x.sent.method,
@@ -276,14 +299,23 @@ function secretPath(path: string): boolean {
 
 const SENT_SECRET = /^(authorization|proxy-authorization|cookie|x-api-key|api-key|x-auth-token)$/i
 /** Words that make a variable a secret in a run, besides the usual secret names (`authHeader`, `jwt`, `sid`). */
-const HELD_WORDS = new Set(['auth', 'jwt', 'sid', 'bearer'])
+const HELD_WORDS = new Set(['jwt', 'bearer'])
+/** `auth` alone is too common (`authDomain`, `authType`): it counts as the whole name, the last word (`basicAuth`) or
+ * before header/value/key/string (`authHeader`); `sid` only as the whole name (`accountSid` is an account id). */
+const AUTH_NEXT = new Set(['header', 'value', 'key', 'string'])
 /** A name that holds an address, not a secret (`tokenUrl`): hiding its value would hide every URL in a report. */
 const ADDRESS_NAME = /(url|uri|endpoint|host)$/i
 /** A run variable whose value reports hide wherever it appears. */
 export function heldName(k: string): boolean {
   if (ADDRESS_NAME.test(k)) return false
-  return isSecretName(k) || k.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).some((w) => HELD_WORDS.has(w))
+  if (isSecretName(k)) return true
+  const w = k.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
+  if (w.some((x) => HELD_WORDS.has(x))) return true
+  if (w.length === 1 && w[0] === 'sid') return true
+  return w.some((x, i) => x === 'auth' && (i === w.length - 1 || AUTH_NEXT.has(w[i + 1])))
 }
+/** Whole values too common to be a secret on their own. */
+const COMMON_WORD = /^(true|false|null|bearer|basic|digest|token)$/i
 /** Query parameters that carry a credential without a secret-looking name (`?key=`, OAuth `?code=`). */
 const SECRET_QUERY = /([?&](?:key|code|sig)=)(?!<hidden>)[^&#\s"'<>]+/gi
 
@@ -294,7 +326,7 @@ function scrubber(o: ReportOptions = {}): Scrub {
   const known = [...(o.known ?? [])]
   const red = new Redactor(known)
   // A whole value equal to a known secret, also a short one or a number (an OTP), which the Redactor doesn't look for.
-  const exact = new Set(known.map((v) => v.trim()).filter((v) => v.length >= 4))
+  const exact = new Set(known.map((v) => v.trim()).filter((v) => v.length >= 4 && !COMMON_WORD.test(v)))
   // Patterns and known values found in the same text, so one can't leave part of the other.
   const clean = (t: string) => red.clean(t).replace(SECRET_QUERY, `$1${HIDDEN}`)
   const leaf = (key: string | null, x: Json): Json =>

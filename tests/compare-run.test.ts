@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { newComparison, pairKeyOf, planPairs, type Comparison } from '../src/core/compare'
-import { compareToJson, compareToJUnit, differenceLine, isWrite, reclassifyPair, runComparison, type CompareRunConfig, type PairResult } from '../src/core/compareRun'
+import { compareToJson, compareToJUnit, differenceLine, heldName, isWrite, reclassifyPair, runComparison, type CompareRunConfig, type PairResult } from '../src/core/compareRun'
 import { InlineEngine, scriptPipeline } from '../src/core/scriptPipeline'
 import { CookieTransport, type SendOptions, type Transport } from '../src/core/transport'
 import { CookieJars } from '../src/core/cookies'
@@ -258,6 +258,26 @@ describe('runComparison', () => {
       const r = await runComparison(cfg, t, authPipeline({}, t))
       expect(r.pairs.map((p) => [p.name, p.old.error, p.new.error, p.old.payload?.status, p.new.payload?.status])).toEqual(r.pairs.map((p) => [p.name, null, null, 200, 200]))
       expect(r.secrets).toEqual(expect.arrayContaining(['old.test-a1']))
+    })
+    it('review: ordinary auth* settings are not secrets; whole values like "true" never count', () => {
+      for (const k of ['authDomain', 'authAudience', 'authIssuer', 'authType', 'authEnabled', 'authPort', 'accountSid', 'tokenUrl', 'author']) expect(heldName(k), k).toBe(false)
+      for (const k of ['auth', 'authHeader', 'basicAuth', 'xAuth', 'jwt', 'sid', 'bearer', 'bearerToken', 'token', 'apiKey']) expect(heldName(k), k).toBe(true)
+      const p = reclassifyPair({ key: 'p', name: 'Flags', path: '', setup: false, explicit: true, old: { payload: { status: 200, headers: [], body: '{"on":"true","n":1}' }, timeMs: 1, error: null, skipped: null, tests: [], url: '', method: 'GET' }, new: { payload: { status: 200, headers: [], body: '{"on":"false","n":2}' }, timeMs: 1, error: null, skipped: null, tests: [], url: '', method: 'GET' }, differences: [], truncated: 0, notes: [], state: 'matches' }, [])
+      expect(p.differences.map((d) => differenceLine(d, { known: ['true', 'false', 'Bearer'] }))).toEqual(['on: "true" → "false"', 'n: 1 → 2'])
+    })
+    it('review: a deleted scope is an error for the run, not 0 pairs that pass', async () => {
+      const r = await runComparison(setup([req('Me', 'GET', '{{baseUrl}}/me', 1)], { scope: { collectionId: col.id, folderId: 'deleted-folder' } }), new Fake(), {})
+      expect(r.error).toBe('The folder this comparison runs was deleted. Pick another one in Settings.')
+      expect(r.pairs).toEqual([])
+    })
+    it('review: the auth a request sends with is known, an API key in the query too; an empty bearer adds nothing', async () => {
+      const q = req('Q', 'GET', '{{baseUrl}}/q', 1, { auth: { ...emptyAuth('apikey'), key: 'appid', value: '{{appKey}}', in: 'query' } })
+      const empty = req('E', 'GET', '{{baseUrl}}/e', 2, { headers: [kv('Authorization', 'Bearer ')] })
+      const envs = [{ ...legacy, variables: [...legacy.variables, kv('appKey', 'APPIDold123456')] }, { ...v2, variables: [...v2.variables, kv('appKey', 'APPIDnew654321')] }]
+      const t = new Fake()
+      const r = await runComparison(setup([q, empty], {}, { environments: envs }), t, authPipeline({}, t))
+      expect(r.secrets).toEqual(expect.arrayContaining(['APPIDold123456', 'APPIDnew654321']))
+      expect(r.secrets.filter((s) => s.trim().length < 4 || /^bearer\s*$/i.test(s))).toEqual([])
     })
     it('the run knows script-set auth/jwt/sid/bearer values and a token replaced within one pair, but not URLs (R6)', async () => {
       const me = req('Me', 'GET', '{{baseUrl}}/me', 1, {

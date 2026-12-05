@@ -194,8 +194,9 @@ describe('dispatch-run compare', () => {
     const issue = { ...newRequest({ name: 'Issue', url: '{{base}}/issue', collectionId: keys.id, sort: 1 }), scripts: { pre: '', post: "pm.environment.set('token', pm.response.json().access)" } }
     const echo = { ...newRequest({ name: 'Echo', url: '{{base}}/echo?k={{token}}', collectionId: keys.id, sort: 2 }), headers: [kv('X-Who', '{{token}}')] }
     const tokens = newComparison('Tokens', { ...envs, scope: { collectionId: keys.id, folderId: null }, setup: [issue.id] })
+    const gone = newComparison('Gone', { ...envs, scope: { collectionId: shop.id, folderId: 'deleted-folder' } })
     d = join(dir, 'compare-ws')
-    for (const f of workspaceToFiles({ space: { id: 'ws2', name: 'Compare' }, collections: [shop, auth, keys], folders: [], requests: [user, make, login, me, issue, echo], environments: [legacy, v2], flows: [], comparisons: [expected, strict, cookies, tokens] }, (v) => stringify(v, { lineWidth: 0 }))) {
+    for (const f of workspaceToFiles({ space: { id: 'ws2', name: 'Compare' }, collections: [shop, auth, keys], folders: [], requests: [user, make, login, me, issue, echo], environments: [legacy, v2], flows: [], comparisons: [expected, strict, cookies, tokens, gone] }, (v) => stringify(v, { lineWidth: 0 }))) {
       mkdirSync(join(d, f.path, '..'), { recursive: true }); writeFileSync(join(d, f.path), f.text)
     }
   })
@@ -211,7 +212,9 @@ describe('dispatch-run compare', () => {
     expect(r.out).toContain('  path: "/old/user" → "/new/user"')
     expect(r.code).toBe(1)
     const j = JSON.parse(readFileSync(join(dir, 'cmp.json'), 'utf8'))
-    expect(j).toMatchObject({ name: 'Strict', pairs: [{ name: 'User', state: 'new', differences: [{ path: 'path', kind: 'changed', old: '/old/user', new: '/new/user' }] }, { name: 'Make', state: 'skipped' }] })
+    expect(j).toMatchObject({ name: 'Strict', pairs: [{ name: 'User', state: 'new' }, { name: 'Make', state: 'skipped' }] })
+    // Ignored ones (a Date header that ticked over between the sides) may be listed too.
+    expect(j.pairs[0].differences.filter((x: { state: string }) => x.state !== 'ignored')).toMatchObject([{ path: 'path', kind: 'changed', old: '/old/user', new: '/new/user' }])
     expect(JSON.stringify(j)).not.toContain('"body"') // no payloads in the report
   })
   it('writes are skipped without --allow-writes', async () => {
@@ -219,6 +222,11 @@ describe('dispatch-run compare', () => {
     expect(r.out).toMatch(/Make .*skipped \(writes off\)/)
     r = await exec(['compare', d, '--comparison', 'Expected', '--allow-writes'])
     expect(r.out).toContain('  path: "/old/make" → "/new/make"')
+    expect(r.code).toBe(1)
+  })
+  it('a comparison whose folder was deleted fails and says why (it used to pass with 0 pairs)', async () => {
+    const r = await exec(['compare', d, '--comparison', 'Gone'])
+    expect(r.out).toContain('The folder this comparison runs was deleted.')
     expect(r.code).toBe(1)
   })
   it('per-environment secret', async () => {
@@ -255,7 +263,7 @@ describe('dispatch-run compare', () => {
   it('exit 2 for an unknown comparison name', async () => {
     const r = await exec(['compare', d, '--comparison', 'Nope'])
     expect(r.code).toBe(2)
-    expect(r.out).toContain('Found: Cookies, Expected, Strict')
+    expect(r.out).toContain('Found: Cookies, Expected, Gone, Strict')
   })
   it("the two sides don't share cookies", async () => {
     const r = await exec(['compare', d, '--comparison', 'Cookies'])
