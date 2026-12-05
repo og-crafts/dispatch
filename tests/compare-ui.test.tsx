@@ -134,6 +134,21 @@ describe('the pair view', () => {
     await waitFor(() => expect(summary()).toContain('0 new · 1 expected · 1 ignored'))
     expect(stored().rules.slice(-2).map((r) => [r.kind, (r as { path?: string }).path ?? (r as { accept?: { path: string } }).accept?.path])).toEqual([['accept', 'b'], ['ignore', 'a']])
   })
+  it('keyboard: the buttons name their keys, Enter reaches the selected row’s actions', async () => {
+    body = '{"a":1,"b":1}'
+    await pairWith('{"a":2,"b":2}')
+    await compare()
+    const table = screen.getByRole('table', { name: 'Differences' })
+    const acc = within(rowOf('b')).getByRole('button', { name: 'Accept' })
+    expect(acc.getAttribute('title')).toBe('Accept (a)')
+    expect(acc.getAttribute('aria-keyshortcuts')).toBe('a')
+    expect(within(rowOf('b')).getByRole('button', { name: 'Ignore' }).getAttribute('title')).toBe('Ignore (i)')
+    fireEvent.keyDown(table, { key: 'ArrowDown' })
+    fireEvent.keyDown(table, { key: 'Enter' })
+    expect(document.activeElement).toBe(acc)
+    // The status field isn't styled as the summary row.
+    expect(document.querySelector('input.compareStatus')).toBeNull()
+  })
   it('each side runs on the environment picked for it', async () => {
     body = '{"a":1}'
     const c = await pairWith('{"a":1}')

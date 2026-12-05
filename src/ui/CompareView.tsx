@@ -42,7 +42,7 @@ function SidePicker({ ws, label, side, onChange }: { ws: WorkspaceApi; label: st
         <option value="payload">Paste JSON…</option>
       </select>
       {side.kind === 'payload' && <>
-        <label className="small">Status <input type="number" className="compareStatus" value={side.status} aria-label={`${label}: status`} onChange={(e) => onChange({ ...side, status: Number(e.target.value) || 0 })} /></label>
+        <label className="small">Status <input type="number" className="compareStatusInput" value={side.status} aria-label={`${label}: status`} onChange={(e) => onChange({ ...side, status: Number(e.target.value) || 0 })} /></label>
         <textarea className="mono small" rows={5} aria-label={`${label}: reference JSON`} placeholder='{"id": 1}' value={side.body} onChange={(e) => onChange({ ...side, body: e.target.value })} />
       </>}
     </div>
@@ -101,6 +101,11 @@ export function PairView({ ws, comparison: c, pair, onBack, initial, onResult }:
     else if (e.key === 'ArrowUp') { e.preventDefault(); setSel(Math.max(at - 1, 0)) }
     else if (e.key === 'a' && current?.state === 'new') { e.preventDefault(); accept(current) }
     else if (e.key === 'i' && current?.state === 'new') { e.preventDefault(); ignore(current) }
+    else if (e.key === 'Enter') {
+      // Enter takes the keyboard to the selected row's own buttons (Accept, Undo, …).
+      const btn = table.current?.querySelector<HTMLElement>('tr.sel button')
+      if (btn) { e.preventDefault(); btn.focus() }
+    }
   }
 
   const status = result?.old.payload && result.new.payload ? (result.old.payload.status === result.new.payload.status ? `Status ${result.old.payload.status} = ${result.new.payload.status}` : `Status ${result.old.payload.status} → ${result.new.payload.status}`) : null
@@ -156,8 +161,8 @@ export function PairView({ ws, comparison: c, pair, onBack, initial, onResult }:
                   <td><span className={`pill ${d.state}`}>{d.state === 'new' ? KIND[d.kind] : `${KIND[d.kind]}, ${d.state}`}</span></td>
                   <td><div className="compareActions">
                     {d.state === 'new' ? <>
-                      <button type="button" className="btn small ghost" onClick={(e) => { e.stopPropagation(); accept(d) }}>Accept</button>
-                      <button type="button" className="btn small ghost" onClick={(e) => { e.stopPropagation(); ignore(d) }}>Ignore</button>
+                      <button type="button" className="btn small ghost" title="Accept (a)" aria-keyshortcuts="a" onClick={(e) => { e.stopPropagation(); accept(d) }}>Accept</button>
+                      <button type="button" className="btn small ghost" title="Ignore (i)" aria-keyshortcuts="i" onClick={(e) => { e.stopPropagation(); ignore(d) }}>Ignore</button>
                       <details className="menu">
                         <summary aria-label={`More for ${d.path}`}>⋯</summary>
                         <div className="menuList right" role="menu">
