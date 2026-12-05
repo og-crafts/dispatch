@@ -8,3 +8,6 @@ examples/grpc/package*.json
 examples/tls/*.pem
 examples/tls/*.key
 site/.publish
+
+# Brainstorm mockups
+.superpowers/
