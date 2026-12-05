@@ -205,18 +205,18 @@ unpack it from `apt-get download libasound2t64` with `dpkg-deb -x` and set `LD_L
 
 ## Where we left off
 
-**Resume here (2026-12-05): API compare is merged; its minors are in PR #120.** Built 2026-12-04 without owner input
+**Resume here (2026-12-05): API compare and its minors (#120) are merged.** Built 2026-12-04 without owner input
 (as asked) as stacked PRs #115–#119, merged by the owner's word on 2026-12-05 (`main` a2296ff, CI green on every job).
 Spec `docs/superpowers/specs/2026-12-04-api-compare-design.md`, plan `docs/superpowers/plans/2026-12-04-api-compare.md`,
 guide `docs/COMPARE.md`. Windows desktop check done 2026-12-05 on the Predator (CI build, MSI unpacked with `msiexec /a`,
 `USERPROFILE`/`APPDATA`/`LOCALAPPDATA`/`WEBVIEW2_USER_DATA_FOLDER` in a scratch folder, CDP on 9222, Playwright
 `connectOverCDP`; owner's data untouched): report and pair view in all looks, light and dark; accepts kept after a restart.
 Not checked: 720×480, scaling, drag and drop.
-**PR #120 (`fix/compare-minors`, open, not merged):** every deferred minor from the #119 comment fixed with tests (path
+**PR #120 (`fix/compare-minors`, merged 2026-12-05 by the owner's word, `main` f456ba2, CI green):** every deferred minor from the #119 comment fixed with tests (path
 tokens and quoted keys, `$status` namespace, notes and pane caps, deleted scope, browser logins as writes, stale ref in
 `replaceSpaceContents`, a/i tooltips and Enter, report secrets R5–R7, OAuth tokens kept per side). Suite 1756/1756
-(`--maxWorkers=4`), typecheck, build and build:cli pass; independent review of the secret changes: see the PR.
-**Next:** owner reviews and merges #120; the feature ships with the next version bump (needs a changelog.json entry).
+(`--maxWorkers=4`; final run 1758/1760, the 2 cookies-ui load flakes pass alone), typecheck, build and build:cli pass; independent review of the secret changes: see the PR (its open minors are listed there).
+**Next:** the feature ships with the next version bump (needs a changelog.json entry).
 Kan card "API compare (#115–#119)" is in Done.
 
 Updated 2026-11-24. **Pending work is tracked on the Kan board "Dispatch"**
