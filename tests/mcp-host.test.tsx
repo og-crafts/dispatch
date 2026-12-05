@@ -1,8 +1,12 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { handleMcp } from '../src/core/mcpHandler'
 import type { Transport } from '../src/core/transport'
 import { ASSISTANT_SPACE, type Collection, type RequestDef, defaultSettings, kv, newCollection, newFolder, newRequest } from '../src/core/types'
 import { type AssistantChanges, hide, hideInText } from '../src/core/mcpWorkspace'
+
+// Unmount what a test rendered: a render left behind can let React work after the test environment is gone
+// ("window is not defined", an unhandled error that fails the run).
+afterEach(async () => { (await import('@testing-library/react')).cleanup() })
 
 /** The desktop app's MCP endpoint serves every collection in the workspace and saves what a send changed. */
 describe('MCP handler for the desktop app', () => {
