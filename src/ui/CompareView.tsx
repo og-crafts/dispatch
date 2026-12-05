@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { acceptFrom, ignoreInstead, planPairs, secretHits, type Comparison, type ExplicitPair, type PlannedPair, type Side } from '../core/compare'
 import { isWrite, reclassifyPair, type PairResult } from '../core/compareRun'
-import type { Classified, Json } from '../core/jsonDiff'
+import { inList, type Classified, type Json } from '../core/jsonDiff'
 import { uid } from '../core/types'
 import { ComparePanes } from './ComparePanes'
 import { CompareReport, type ReportRun } from './CompareReport'
@@ -94,7 +94,6 @@ export function PairView({ ws, comparison: c, pair, onBack, initial, onResult }:
   const accept = (d: Classified, everywhere = false, items = false) => void save({ ...c, rules: [...c.rules, acceptFrom(d, everywhere ? null : pair.key, items ? 'items' : undefined)] })
   const ignore = (d: Classified, everywhere = false) => void save({ ...c, rules: [...c.rules, { id: uid(), pairKey: everywhere ? null : pair.key, kind: 'ignore', path: d.path }] })
   const undo = (d: Classified) => void save({ ...c, rules: c.rules.filter((r) => r.id !== d.ruleId) })
-  const inArray = (d: Classified) => /\[(?!")/.test(d.path)
 
   const onKey = (e: React.KeyboardEvent) => {
     if (!shown.length || (e.target as HTMLElement).closest('button, details, input, select, textarea')) return
@@ -164,7 +163,7 @@ export function PairView({ ws, comparison: c, pair, onBack, initial, onResult }:
                         <div className="menuList right" role="menu">
                           <button type="button" role="menuitem" onClick={(e) => { closeMenu(e); accept(d, true) }}>Accept for all endpoints</button>
                           <button type="button" role="menuitem" onClick={(e) => { closeMenu(e); ignore(d, true) }}>Ignore for all endpoints</button>
-                          {inArray(d) && <button type="button" role="menuitem" onClick={(e) => { closeMenu(e); accept(d, false, true) }}>Accept for every item</button>}
+                          {inList(d.path) && <button type="button" role="menuitem" onClick={(e) => { closeMenu(e); accept(d, false, true) }}>Accept for every item</button>}
                         </div>
                       </details>
                     </> : d.ruleId && <button type="button" className="btn small ghost" onClick={(e) => { e.stopPropagation(); undo(d) }}>Undo</button>}

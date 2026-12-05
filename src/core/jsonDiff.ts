@@ -45,6 +45,7 @@ export const typeOf = (v: Json | undefined): JsonType => v === null || v === und
 // ---------- paths ----------
 
 const PLAIN = /^[A-Za-z_][A-Za-z0-9_-]*$/
+const NS = new Set(['$status', '$headers', '$body'])
 const quote = (s: string) => JSON.stringify(s)
 
 export function formatPath(segs: Segment[]): string {
@@ -53,13 +54,13 @@ export function formatPath(segs: Segment[]): string {
   for (const s of segs) {
     if (typeof s === 'number') out += `[${s}]`
     else if (typeof s === 'string') out += PLAIN.test(s) ? (out ? `.${s}` : s) : `[${quote(s)}]`
-    else out += `[${s.key}=${/^[^\]"\\]+$/.test(s.value) ? s.value : quote(s.value)}]`
+    else out += `[${PLAIN.test(s.key) ? s.key : quote(s.key)}=${/^[^\]"\\]+$/.test(s.value) ? s.value : quote(s.value)}]`
   }
   return out
 }
 
 type Tok =
-  | { t: 'key'; v: string } | { t: 'idx'; v: number } | { t: 'item'; key: string; value: string }
+  | { t: 'ns'; v: string } | { t: 'key'; v: string } | { t: 'idx'; v: number } | { t: 'item'; key: string; value: string }
   | { t: 'star' } | { t: 'anyItem' } | { t: 'globstar' }
 
 /** Splits a path or pattern into tokens. `$` alone is the root (no tokens); `$status`, `$headers`, `$body` are keys.
@@ -85,7 +86,17 @@ function tokens(p: string, bad?: { bad: boolean }): Tok[] {
     if (c === '.') { if (i === 0 || p[i + 1] === '.' || i === p.length - 1) fail(); i++; continue }
     if (c === '[') {
       i++
-      if (p[i] === '"') { out.push({ t: 'key', v: readQuoted() }); closeBracket(); continue }
+      if (p[i] === '"') {
+        const k = readQuoted()
+        if (p[i] === '=') { // ["my id"=4]: an item picked by a key that needs quotes
+          i++
+          let value: string
+          if (p[i] === '"') value = readQuoted()
+          else { const e = p.indexOf(']', i); value = p.slice(i, e < 0 ? p.length : e); i = e < 0 ? p.length : e }
+          out.push({ t: 'item', key: k, value }); closeBracket(); continue
+        }
+        out.push({ t: 'key', v: k }); closeBracket(); continue
+      }
       if (p[i] === '*' && p[i + 1] === ']') { out.push({ t: 'anyItem' }); i += 2; continue }
       const close = p.indexOf(']', i)
       if (close < 0) fail()
@@ -109,7 +120,9 @@ function tokens(p: string, bad?: { bad: boolean }): Tok[] {
     let j = i
     while (j < p.length && p[j] !== '.' && p[j] !== '[') j++
     const word = p.slice(i, j)
-    out.push(word === '**' ? { t: 'globstar' } : word === '*' ? { t: 'star' } : { t: 'key', v: word })
+    // `$status`, `$headers`, `$body` written bare at the start are the response's parts; a body field with that
+    // name is always quoted (`["$status"]`), so the two never match each other.
+    out.push(word === '**' ? { t: 'globstar' } : word === '*' ? { t: 'star' } : i === 0 && NS.has(word) ? { t: 'ns', v: word } : { t: 'key', v: word })
     i = j
   }
   return out
@@ -123,14 +136,36 @@ export function isValidPath(p: string): boolean {
 }
 
 export function parsePath(p: string): Segment[] {
-  return tokens(p).map((t) => t.t === 'idx' ? t.v : t.t === 'item' ? { key: t.key, value: t.value } : t.t === 'key' ? t.v : t.t === 'star' ? '*' : '**')
+  return tokens(p).map((t) => t.t === 'idx' ? t.v : t.t === 'item' ? { key: t.key, value: t.value } : t.t === 'key' || t.t === 'ns' ? t.v : t.t === 'star' ? '*' : t.t === 'anyItem' ? '[*]' : '**')
 }
+
+/** A path written back from tokens (patterns too: `*`, `[*]`, `**`). */
+function formatToks(ts: Tok[]): string {
+  if (!ts.length) return '$'
+  let out = ''
+  for (const t of ts) {
+    const dot = out ? '.' : ''
+    if (t.t === 'ns') out += t.v
+    else if (t.t === 'key') out += PLAIN.test(t.v) ? `${dot}${t.v}` : `[${quote(t.v)}]`
+    else if (t.t === 'idx') out += `[${t.v}]`
+    else if (t.t === 'item') out += formatPath([{ key: t.key, value: t.value }])
+    else if (t.t === 'anyItem') out += '[*]'
+    else out += `${dot}${t.t === 'star' ? '*' : '**'}`
+  }
+  return out
+}
+
+/** `items[3].x` / `items[id=4].x` -> `items[*].x`: the same place in every item. Quoted keys stay as they are. */
+export const everyItem = (p: string): string => formatToks(tokens(p).map((t): Tok => (t.t === 'idx' || t.t === 'item' ? { t: 'anyItem' } : t)))
+
+/** Whether a path goes through a list item. */
+export const inList = (p: string): boolean => tokens(p).some((t) => t.t === 'idx' || t.t === 'item')
 
 function tokEq(pat: Tok, x: Tok): boolean {
   if (pat.t === 'star') return true
   if (pat.t === 'anyItem') return x.t === 'idx' || x.t === 'item'
   if (pat.t !== x.t) return false
-  if (pat.t === 'key') return pat.v === (x as { v: string }).v
+  if (pat.t === 'key' || pat.t === 'ns') return pat.v === (x as { v: string }).v
   if (pat.t === 'idx') return pat.v === (x as { v: number }).v
   if (pat.t === 'item') return pat.key === (x as { key: string }).key && pat.value === (x as { value: string }).value
   return false

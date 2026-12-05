@@ -124,3 +124,10 @@ test('normalizeComparison keeps broken headers, setup ids and scope out (they wo
   expect(c.pairs).toEqual([])
   expect(normalizeComparison({ id: 'd', scope: { collectionId: 'col', folderId: null } }).scope).toEqual({ collectionId: 'col', folderId: null })
 })
+
+test('an accepted rename without a target is kept as a removal, not dropped on the next load', () => {
+  const r = acceptFrom({ path: 'a', kind: 'renamed', state: 'new' } as Classified, null)
+  const c = normalizeComparison({ id: 'c', rules: [r] })
+  expect(c.rules).toHaveLength(1)
+  expect(c.rules[0]).toMatchObject({ kind: 'accept', accept: { change: 'removed', path: 'a' } })
+})
