@@ -205,21 +205,19 @@ unpack it from `apt-get download libasound2t64` with `dpkg-deb -x` and set `LD_L
 
 ## Where we left off
 
-**Resume here (2026-12-05): API compare.** Built 2026-12-04 without owner input (as asked), as stacked PRs
-**#115–#119** (`feature/api-compare`, `-2` … `-5`; #115 → main). Spec `docs/superpowers/specs/2026-12-04-api-compare-design.md`,
-plan `docs/superpowers/plans/2026-12-04-api-compare.md`, guide `docs/COMPARE.md`. Two independent reviews done; all
-Critical/Important findings fixed with tests (the secret and crash fixes are only in #119: land the stack together,
-bottom first, keep base branches). Suite 1740/1740 (`--maxWorkers=4`), `npm run build` and `build:cli` pass; CI green
-on every job of #119 after f345e1a (an unmounted render in `mcp-host.test.tsx` had failed the test job).
-**Windows desktop check done 2026-12-05** (Predator, CI build of #119 `dispatch-windows`, MSI unpacked with
-`msiexec /a`, `USERPROFILE`/`APPDATA`/`LOCALAPPDATA`/`WEBVIEW2_USER_DATA_FOLDER` all in a scratch folder, CDP on 9222,
-driven locally with Playwright `connectOverCDP`; the owner's data untouched, checked by file times): report and pair
-view in all three looks light and dark, `a` and the Accept button, accepts kept after a restart, one process, no page
-errors. It found two drawing glitches (row tint/lines short of the action cells; ← Report centred in the Dispatch
-look), fixed in e83e279 and checked in vite preview. Not checked: 720×480, scaling, drag and drop.
-Rulings and deferred minors: the comment on #119. Kan card "API compare (#115–#119)" is in **Testing**.
-**Next:** (1) owner reviews and merges #115→#119; (2) pick from the deferred minors
-(quoted keys in Accept-for-every-item, numeric/short secrets, `$status`/`$headers` namespace clash, 20 000-line pane cap).
+**Resume here (2026-12-05): API compare is merged; its minors are in PR #120.** Built 2026-12-04 without owner input
+(as asked) as stacked PRs #115–#119, merged by the owner's word on 2026-12-05 (`main` a2296ff, CI green on every job).
+Spec `docs/superpowers/specs/2026-12-04-api-compare-design.md`, plan `docs/superpowers/plans/2026-12-04-api-compare.md`,
+guide `docs/COMPARE.md`. Windows desktop check done 2026-12-05 on the Predator (CI build, MSI unpacked with `msiexec /a`,
+`USERPROFILE`/`APPDATA`/`LOCALAPPDATA`/`WEBVIEW2_USER_DATA_FOLDER` in a scratch folder, CDP on 9222, Playwright
+`connectOverCDP`; owner's data untouched): report and pair view in all looks, light and dark; accepts kept after a restart.
+Not checked: 720×480, scaling, drag and drop.
+**PR #120 (`fix/compare-minors`, open, not merged):** every deferred minor from the #119 comment fixed with tests (path
+tokens and quoted keys, `$status` namespace, notes and pane caps, deleted scope, browser logins as writes, stale ref in
+`replaceSpaceContents`, a/i tooltips and Enter, report secrets R5–R7, OAuth tokens kept per side). Suite 1756/1756
+(`--maxWorkers=4`), typecheck, build and build:cli pass; independent review of the secret changes: see the PR.
+**Next:** owner reviews and merges #120; the feature ships with the next version bump (needs a changelog.json entry).
+Kan card "API compare (#115–#119)" is in Done.
 
 Updated 2026-11-24. **Pending work is tracked on the Kan board "Dispatch"**
 (https://kanban.gautamlabs.io/boards/mb7hut0k7z77; CLI: `KAN_BOARD=mb7hut0k7z77 ~/bin/kan show|card|move|note|desc`).
