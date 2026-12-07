@@ -7,11 +7,9 @@
 //
 // It stops before the tag: tagging publishes a draft release and is its own decision (RELEASING.md step 2).
 // Needs git and gh (logged in). Works on Windows, Linux and macOS.
-import { spawnSync } from 'node:child_process'
-import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
+import { git as gitIn, mergeAndSync, pushAndOpenPr, run, waitForChecks } from './lib/github.mjs'
 
 export const releaseBranch = (version) => `release/${version}`
 export const prTitle = (version) => `Release ${version}`
@@ -34,18 +32,7 @@ export function preflight({ version, branch, dirty, topEntry }) {
   return problems
 }
 
-function run(cmd, args, { capture = false, allowFail = false } = {}) {
-  const r = spawnSync(cmd, args, { encoding: 'utf8', stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit' })
-  if (r.error) throw r.error
-  if (r.status !== 0 && !allowFail) {
-    if (capture) process.stderr.write(r.stderr || r.stdout || '')
-    throw new Error(`${cmd} ${args.join(' ')} failed (exit ${r.status})`)
-  }
-  return capture ? r.stdout.trim() : r.status
-}
-const git = (...a) => run('git', a, { capture: true })
-const gh = (...a) => run('gh', a, { capture: true })
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const git = (...a) => gitIn(undefined, ...a)
 
 async function main(argv) {
   const dryRun = argv.includes('--dry-run')
@@ -71,37 +58,10 @@ async function main(argv) {
     return
   }
 
-  run('git', ['push', '-u', 'origin', branch])
-  const head = git('rev-parse', 'HEAD')
-
-  let pr = JSON.parse(gh('pr', 'list', '--head', branch, '--state', 'open', '--json', 'number,url'))[0]
-  if (!pr) {
-    const dir = mkdtempSync(join(tmpdir(), 'release-pr-'))
-    const bodyFile = join(dir, 'body.md')
-    writeFileSync(bodyFile, prBody(topEntry, note))
-    try { gh('pr', 'create', '--base', 'main', '--head', branch, '--title', prTitle(version), '--body-file', bodyFile) }
-    finally { rmSync(dir, { recursive: true, force: true }) }
-    pr = JSON.parse(gh('pr', 'list', '--head', branch, '--state', 'open', '--json', 'number,url'))[0]
-  }
-  console.log(`Pull request #${pr.number}: ${pr.url}`)
-
-  // GitHub takes a moment to register the checks of a new push; `gh pr checks` fails while there are none.
-  for (let i = 0; ; i++) {
-    const checks = JSON.parse(run('gh', ['pr', 'checks', String(pr.number), '--json', 'name'], { capture: true, allowFail: true }) || '[]')
-    if (checks.length) break
-    if (i >= 30) throw new Error('No CI checks appeared after 5 minutes; look at the Actions tab')
-    await sleep(10_000)
-  }
-  console.log('Waiting for CI (the desktop builds take a while)…')
-  if (run('gh', ['pr', 'checks', String(pr.number), '--watch', '--interval', '30', '--fail-fast'], { allowFail: true }) !== 0)
-    throw new Error(`CI failed on #${pr.number}: nothing was merged. Fix it on ${branch} and run this again.`)
-
-  // --match-head-commit: refuse if someone pushed to the branch after the checks we waited for.
-  run('gh', ['pr', 'merge', String(pr.number), '--merge', '--match-head-commit', head])
-  run('git', ['switch', 'main'])
-  run('git', ['pull', '--ff-only', 'origin', 'main'])
-  run('git', ['push', 'origin', '--delete', branch], { allowFail: true })
-  run('git', ['branch', '-d', branch], { allowFail: true })
+  const pr = pushAndOpenPr({ branch, title: prTitle(version), body: prBody(topEntry, note) })
+  console.log('The desktop builds take a while.')
+  await waitForChecks(undefined, pr.number)
+  mergeAndSync(undefined, pr.number, branch)
   console.log(`\nMerged #${pr.number}. Next, with the owner's OK (docs/RELEASING.md step 2):`)
   console.log(`  git tag -a v${version} -m "Dispatch ${version}" && git push origin v${version}`)
 }
