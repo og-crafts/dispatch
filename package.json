@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit",
     "tauri": "tauri",
     "build:cli": "node scripts/build-cli.mjs",
-    "release:pr": "node scripts/release-pr.mjs"
+    "release:pr": "node scripts/release-pr.mjs",
+    "release:site": "node scripts/release-site.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.14.0",
