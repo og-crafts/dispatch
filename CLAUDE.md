@@ -205,7 +205,24 @@ unpack it from `apt-get download libasound2t64` with `dpkg-deb -x` and set `LD_L
 
 ## Where we left off
 
-**Resume here (2026-12-05, end of day): API compare and its minors are merged; next is the release.** Built 2026-12-04
+**Resume here (2026-12-07): 0.4.0 release prep on branch `release/0.4.0`; not tagged or published.** #121 merged
+(`main` 713df00). New machine: Windows 11 at `C:\Workspace\Om\OG-Crafts\dispatch` (the Predator is retired).
+The branch has:
+- the version bump in the five files of `docs/RELEASING.md`, plus the title and download lines of `docs/TESTING-WINDOWS.md`
+  (`tests/version.test.ts` checks its first line)
+- a `changelog.json` 0.4.0 entry (API compare, safe defaults, `dispatch-run compare`, import skips, Duplicate collection,
+  plain connection errors, MCP fixes)
+
+Checked on the new machine:
+- `tests/about.test.tsx` 5/5, typecheck, `npm run build`, `npm run build:cli`, `cargo check --locked`
+- full suite `--maxWorkers=4`: 1755/1760. The 5 failures (version before the doc bump, telemetry timeout, assistant-providers,
+  cookies-ui x2) pass alone, twice.
+- Sentry 10→11 (#107) since 0.3.0: telemetry tests pass (no IP inference, no user or request).
+
+**Not checked:** a Windows run of compare at 720×480, scaling and drag and drop.
+**Next (owner's yes each):** open the PR and let CI run; merge; tag `v0.4.0`; publish the draft; site steps; update proof 0.3.0→0.4.0.
+
+**Earlier: Resume here (2026-12-05, end of day): API compare and its minors are merged; next is the release.** Built 2026-12-04
 without owner input (as asked) as stacked PRs #115–#119, merged by the owner's word on 2026-12-05 (`main` a2296ff).
 Spec `docs/superpowers/specs/2026-12-04-api-compare-design.md`, plan `docs/superpowers/plans/2026-12-04-api-compare.md`,
 guide `docs/COMPARE.md`. Windows desktop check done 2026-12-05 on the Predator (CI build, MSI unpacked with `msiexec /a`,

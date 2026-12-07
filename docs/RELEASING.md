@@ -2,11 +2,17 @@
 
 ## Today
 
-1. Bump the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`.
+1. Bump the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` (and with them
+   `package-lock.json` and `src-tauri/Cargo.lock`). Also bump the tester's guide `docs/TESTING-WINDOWS.md`: its title, the
+   `gh release download` tag and the setup file names. `tests/version.test.ts` checks every one of these.
    Add the release at the top of `changelog.json` (version, date, one-line title, the changes in plain words):
    the app's Menu → About Dispatch and the site's /changelog/ page both read it, and `tests/about.test.tsx` fails
    until the top entry matches `package.json`. Write the GitHub release notes from the same entry.
-2. Merge to `main`, then push a tag: `git tag -a vX.Y.Z -m "Dispatch X.Y.Z" && git push origin vX.Y.Z`.
+2. Commit step 1 on a branch `release/X.Y.Z`, then run `npm run release:pr` (`scripts/release-pr.mjs`; `-- --dry-run`
+   checks without touching GitHub). It checks the branch, the version files and the changelog, pushes, opens the
+   pull request "Release X.Y.Z" with the changelog entry as its text, waits for CI, merges it only if CI is green
+   (merge commit, like the other PRs), and brings local `main` up to date. Then push a tag:
+   `git tag -a vX.Y.Z -m "Dispatch X.Y.Z" && git push origin vX.Y.Z`.
 3. GitHub Actions builds installers and attaches them to a **draft** release:
    Windows (`.msi`, NSIS `.exe`), Linux x64 and ARM64 (`.deb`, `.rpm`, AppImage), macOS universal (`.dmg`).
 4. Check the draft, edit the notes, publish.
