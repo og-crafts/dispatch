@@ -2,6 +2,21 @@
   "_comment": "Newest release first. Add an entry for every release before tagging (tests/about.test.tsx checks the top one matches package.json). Items use `code` and **bold** only.",
   "releases": [
     {
+      "version": "0.4.0",
+      "date": "2026-12-07",
+      "title": "Compare the old and the new version of your API, and see only the differences you didn’t expect.",
+      "changes": [
+        "**API compare:** moving an API to a new version, host or rewrite? Send the same requests to the old and the new side, each with its own environment, and see the responses differ field by field. **Accept** a change you expect or **Ignore** a path that doesn’t matter; a rerun shows only what’s new. Start from **Compare with…** on a saved request, or compare a whole collection as one report.",
+        "**Safe by default:** a comparison sends GET and HEAD only until you turn writes on, each side keeps its own variables, cookies and tokens, and secrets never appear in reports.",
+        "**In CI:** `dispatch-run compare` runs a saved comparison and writes JSON and JUnit reports.",
+        "**Importing a backup** into the workspace it came from skips what you already have instead of adding it twice. **Import copies** brings back the old behaviour.",
+        "**Duplicate** on a collection’s menu copies it with its folders, requests and variables.",
+        "**Connection errors** say what went wrong in plain words, such as nothing answering on that port, without system error numbers.",
+        "**MCP:** servers that take a fixed token can be set up in the MCP pane (**Headers and auth**), each tab keeps its own result, and a short-lived sign-in is no longer renewed before every request.",
+        "**Smaller fixes:** blocks with the same name are numbered in flow selects, and ⋯ menus stay inside the window."
+      ]
+    },
+    {
       "version": "0.3.0",
       "date": "2026-11-25",
       "title": "An assistant you can ask inside Dispatch, and quick edits saved in the order you made them.",

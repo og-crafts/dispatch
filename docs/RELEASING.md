@@ -2,7 +2,9 @@
 
 ## Today
 
-1. Bump the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`.
+1. Bump the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` (and with them
+   `package-lock.json` and `src-tauri/Cargo.lock`). Also bump the tester's guide `docs/TESTING-WINDOWS.md`: its title, the
+   `gh release download` tag and the setup file names. `tests/version.test.ts` checks every one of these.
    Add the release at the top of `changelog.json` (version, date, one-line title, the changes in plain words):
    the app's Menu → About Dispatch and the site's /changelog/ page both read it, and `tests/about.test.tsx` fails
    until the top entry matches `package.json`. Write the GitHub release notes from the same entry.
