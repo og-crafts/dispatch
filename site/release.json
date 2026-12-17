@@ -1,78 +1,78 @@
 {
- "version": "0.3.0",
- "date": "2026-11-26",
+ "version": "0.4.0",
+ "date": "2026-12-07",
  "assets": [
   {
    "os": "windows",
    "arch": "x64",
    "kind": "Installer (.exe)",
-   "url": "https://github.com/og-crafts/dispatch/releases/download/v0.3.0/Dispatch_0.3.0_x64-setup.exe",
+   "url": "https://github.com/og-crafts/dispatch/releases/download/v0.4.0/Dispatch_0.4.0_x64-setup.exe",
    "size_mb": 4.7,
-   "sha256": "1be5c48e5fb902e46058d452b8cbb72e3ff85b4e924af6aee8ce2ff8744d469a"
+   "sha256": "7fda8037b387846312695c00188b516587d32d23d8fd01dd378a4d1ff239cd8d"
   },
   {
    "os": "windows",
    "arch": "x64",
    "kind": "Installer for all users (.msi, needs admin)",
-   "url": "https://github.com/og-crafts/dispatch/releases/download/v0.3.0/Dispatch_0.3.0_x64_en-US.msi",
-   "size_mb": 6.6,
-   "sha256": "5981cbc46cf10c982de6bc1b235f6cd8b48d028318ea47d5f1be2de1efe3dc3b"
+   "url": "https://github.com/og-crafts/dispatch/releases/download/v0.4.0/Dispatch_0.4.0_x64_en-US.msi",
+   "size_mb": 6.7,
+   "sha256": "be0d0c018dc93783ac2bcfe46cd7f3c11081b1bbf7b81e646828544caaca206a"
   },
   {
    "os": "macos",
    "arch": "Intel and Apple silicon",
    "kind": "Disk image (.dmg)",
-   "url": "https://github.com/og-crafts/dispatch/releases/download/v0.3.0/Dispatch_0.3.0_universal.dmg",
+   "url": "https://github.com/og-crafts/dispatch/releases/download/v0.4.0/Dispatch_0.4.0_universal.dmg",
    "size_mb": 11.0,
-   "sha256": "aada3ac5aaab5e2129fcacf49148e6d7201f830d8f2d2702cf5b007f518b3dca"
+   "sha256": "f4772a3fb964ddf3b68bb29b16fdb4c344f406ac2b1ae501c362057eed19bc48"
   },
   {
    "os": "linux",
    "arch": "x64",
    "kind": "AppImage",
-   "url": "https://github.com/og-crafts/dispatch/releases/download/v0.3.0/Dispatch_0.3.0_amd64.AppImage",
+   "url": "https://github.com/og-crafts/dispatch/releases/download/v0.4.0/Dispatch_0.4.0_amd64.AppImage",
    "size_mb": 80.7,
-   "sha256": "6323099ffeddfa0c01d85807860c3031c55a2304d7b4a539771354ac1415400c"
+   "sha256": "9a57dbb3ccbc2949766dec5cdce83ea72d0b530523fed84ac57eca52a402a6dc"
   },
   {
    "os": "linux",
    "arch": "x64",
    "kind": "Debian/Ubuntu (.deb)",
-   "url": "https://github.com/og-crafts/dispatch/releases/download/v0.3.0/Dispatch_0.3.0_amd64.deb",
+   "url": "https://github.com/og-crafts/dispatch/releases/download/v0.4.0/Dispatch_0.4.0_amd64.deb",
    "size_mb": 6.1,
-   "sha256": "7b6521ed22d9d3d508310303cfbc16e7dfd8e3cf0c272f8b215f4388520766a4"
+   "sha256": "505dc5dde297f14d6a68ad0f073c5eea98d153994cd5940728c0d9d71ad19d5d"
   },
   {
    "os": "linux",
    "arch": "x64",
    "kind": "Fedora/RHEL (.rpm)",
-   "url": "https://github.com/og-crafts/dispatch/releases/download/v0.3.0/Dispatch-0.3.0-1.x86_64.rpm",
+   "url": "https://github.com/og-crafts/dispatch/releases/download/v0.4.0/Dispatch-0.4.0-1.x86_64.rpm",
    "size_mb": 6.1,
-   "sha256": "7d5324a9747c7fc1b32e0e2e6bb16bc90585295a4a1a18193274f91fc26c7f63"
+   "sha256": "2f035da56621e15c75b6d5df75c929016dd72d5622f8ec468980626ec4e7bc26"
   },
   {
    "os": "linux",
    "arch": "ARM64",
    "kind": "AppImage",
-   "url": "https://github.com/og-crafts/dispatch/releases/download/v0.3.0/Dispatch_0.3.0_aarch64.AppImage",
+   "url": "https://github.com/og-crafts/dispatch/releases/download/v0.4.0/Dispatch_0.4.0_aarch64.AppImage",
    "size_mb": 78.7,
-   "sha256": "87535f5ff309b3673359eaca0dc7390fab5aff5f9cb2961af2e727dbd18d8033"
+   "sha256": "8afd2b53ca459759dcb32bf9db9153d2d147848dde94b97656e3ff088aff70b4"
   },
   {
    "os": "linux",
    "arch": "ARM64",
    "kind": "Debian/Ubuntu (.deb)",
-   "url": "https://github.com/og-crafts/dispatch/releases/download/v0.3.0/Dispatch_0.3.0_arm64.deb",
+   "url": "https://github.com/og-crafts/dispatch/releases/download/v0.4.0/Dispatch_0.4.0_arm64.deb",
    "size_mb": 5.9,
-   "sha256": "573856b16a6070c49a08d7d60d84353d2b300125948890c6d7d2d4b64bb9bfbc"
+   "sha256": "aba3b9d3134710c6314081a3b57aaad0d746a71994b25d39b7427cfe798f7b2f"
   },
   {
    "os": "linux",
    "arch": "ARM64",
    "kind": "Fedora/RHEL (.rpm)",
-   "url": "https://github.com/og-crafts/dispatch/releases/download/v0.3.0/Dispatch-0.3.0-1.aarch64.rpm",
+   "url": "https://github.com/og-crafts/dispatch/releases/download/v0.4.0/Dispatch-0.4.0-1.aarch64.rpm",
    "size_mb": 5.9,
-   "sha256": "906bee3ab6afb5b725a9ed300219f365f299b4551a0a08ef7e69a366f8c22d38"
+   "sha256": "173560ae2754bfad5d9e870926f4fb02174c8615b196ff90e22190526dfa69e7"
   }
  ]
 }
