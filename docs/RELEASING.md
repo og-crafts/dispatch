@@ -24,6 +24,12 @@ The installers aren't signed yet, so Windows SmartScreen and macOS Gatekeeper wa
 1. **Latest:** a plain tag (`vX.Y.Z`) is published as **Latest**: installed apps check
    `releases/latest/download/latest.json`, so only the Latest release reaches them. Suffixed tags (`-SNAPSHOT`,
    `-rc.1`) are pre-releases and never reach installed apps.
+   **Steps 2 and 3 are one command:** on a clean, up-to-date `main` with `og-crafts/site` checked out next to this
+   repo, run `npm run release:site` (`scripts/release-site.mjs`; `-- --dry-run` builds and checks everything and
+   shows what would change, pushing nothing). It refuses a release that is a draft, a pre-release or not Latest. It
+   publishes the site from a worktree at the tag, waits until the download page shows the new installers, merges
+   `site/release.json` into `main` through a PR once CI is green, then bumps `apps.json` on ogcrafts.cloud through a PR
+   after its `build.py --strict` passes. What it does by hand:
 2. **Site:** from a worktree at the tag, regenerate `site/release.json` from the release (checksums from the API's
    `digest` field; `version` is the plain number, with "(snapshot)" only for snapshots), export
    `VITE_APTABASE_APP_KEY` / `VITE_SENTRY_DSN` from the repo variables and `VITE_DISPATCH_CHANNEL=release`, and run
