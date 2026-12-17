@@ -205,12 +205,13 @@ unpack it from `apt-get download libasound2t64` with `dpkg-deb -x` and set `LD_L
 
 ## Where we left off
 
-**Resume here (checked 2026-12-18): 0.4.0 is published as Latest (2026-12-07, tag `v0.4.0`, `main` 112aa1a); the site steps are not done.**
-Release prep merged as #122. `latest.json` serves 0.4.0, so installed apps are offered it. Still on 0.3.0: dispatch.ogcrafts.cloud
-(download and changelog pages), `site/release.json` on `main`, and Dispatch's `version` in og-crafts/site `apps.json`.
-**PR #123** (`npm run release:site`, which does those site steps) is open; its CI is green except the macOS desktop job, which was cancelled.
-**Next (owner's yes each):** (1) review and merge #123; (2) `npm run release:site -- --dry-run`, then for real; (3) update proof
-0.3.0→0.4.0 (none recorded); (4) the Windows check of compare at 720×480, scaling and drag and drop (none recorded).
+**Resume here (2026-12-18): 0.4.0 is out everywhere.** Published as Latest on 2026-12-07 (tag `v0.4.0`, prep #122). On 2026-12-18 #123
+(`npm run release:site`) was merged and run: dispatch.ogcrafts.cloud, `site/release.json` (#125) and ogcrafts.cloud show 0.4.0.
+On Windows a rerun of that script can stop at "a branch named site/release-… already exists": `release.json` checked out with CRLF looks changed.
+macOS CI failed several times only because GitHub had no free runner; `gh run rerun <id> --failed` fixed it.
+**Next (owner's yes each):** (1) update proof 0.3.0→0.4.0 (none recorded); (2) the Windows check of compare at 720×480, scaling and drag and
+drop (none recorded); (3) `docs/COMPARE.md` says `npx dispatch-run`, which isn't on npm: publish it or change the docs; (4) the CLI says "The browser
+couldn't complete this request" when the API is down.
 
 **Earlier: 0.4.0 release prep (2026-12-07), branch `release/0.4.0`, merged as #122.** #121 merged
 (`main` 713df00). New machine: Windows 11 at `C:\Workspace\Om\OG-Crafts\dispatch` (the Predator is retired).
