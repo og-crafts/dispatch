@@ -205,7 +205,15 @@ unpack it from `apt-get download libasound2t64` with `dpkg-deb -x` and set `LD_L
 
 ## Where we left off
 
-**Resume here (2026-12-07): 0.4.0 release prep on branch `release/0.4.0`; not tagged or published.** #121 merged
+**Resume here (2026-12-18): 0.4.0 is out everywhere.** Published as Latest on 2026-12-07 (tag `v0.4.0`, prep #122). On 2026-12-18 #123
+(`npm run release:site`) was merged and run: dispatch.ogcrafts.cloud, `site/release.json` (#125) and ogcrafts.cloud show 0.4.0.
+On Windows a rerun of that script can stop at "a branch named site/release-… already exists": `release.json` checked out with CRLF looks changed.
+macOS CI failed several times only because GitHub had no free runner; `gh run rerun <id> --failed` fixed it.
+**Next (owner's yes each):** (1) update proof 0.3.0→0.4.0 (none recorded); (2) the Windows check of compare at 720×480, scaling and drag and
+drop (none recorded); (3) `docs/COMPARE.md` says `npx dispatch-run`, which isn't on npm: publish it or change the docs; (4) the CLI says "The browser
+couldn't complete this request" when the API is down.
+
+**Earlier: 0.4.0 release prep (2026-12-07), branch `release/0.4.0`, merged as #122.** #121 merged
 (`main` 713df00). New machine: Windows 11 at `C:\Workspace\Om\OG-Crafts\dispatch` (the Predator is retired).
 The branch has:
 - the version bump in the five files of `docs/RELEASING.md`, plus the title and download lines of `docs/TESTING-WINDOWS.md`
@@ -220,9 +228,8 @@ Checked on the new machine:
 - Sentry 10→11 (#107) since 0.3.0: telemetry tests pass (no IP inference, no user or request).
 
 **Not checked:** a Windows run of compare at 720×480, scaling and drag and drop.
-**Next (owner's yes each):** open the PR and let CI run; merge; tag `v0.4.0`; publish the draft; site steps; update proof 0.3.0→0.4.0.
 
-**Earlier: Resume here (2026-12-05, end of day): API compare and its minors are merged; next is the release.** Built 2026-12-04
+**Earlier (2026-12-05, end of day): API compare and its minors are merged.** Built 2026-12-04
 without owner input (as asked) as stacked PRs #115–#119, merged by the owner's word on 2026-12-05 (`main` a2296ff).
 Spec `docs/superpowers/specs/2026-12-04-api-compare-design.md`, plan `docs/superpowers/plans/2026-12-04-api-compare.md`,
 guide `docs/COMPARE.md`. Windows desktop check done 2026-12-05 on the Predator (CI build, MSI unpacked with `msiexec /a`,
@@ -231,12 +238,12 @@ guide `docs/COMPARE.md`. Windows desktop check done 2026-12-05 on the Predator (
 **PR #120** (deferred minors: path tokens, `$status`, caps, deleted scope, browser logins as writes, stale ref in
 `replaceSpaceContents`, a/i tooltips and Enter, report secrets R5–R7, OAuth tokens kept per side) merged 2026-12-05 by
 the owner's word: `main` f456ba2, CI green on every job. Review minors still open are listed on #120 (short secret inside
-an item path, `?code=US` hidden, `$status` formatPath/parsePath round trip). **PR #121** (these notes) is open.
+an item path, `?code=US` hidden, `$status` formatPath/parsePath round trip). **PR #121** (these notes) merged 2026-12-07.
 **"A unit test that never finishes":** the owner asked on 2026-12-05; not reproduced. On f456ba2 `npx vitest run
 --maxWorkers=4` passed 91 files / 1760 tests in 125 s (slowest 7.2 s, linkedworkspaces secrets sync) and `cargo test`
 in src-tauri passed 40 tests. Waiting for the owner's command, branch or file; suspects: `npx vitest` without `run`
 (watch mode never exits), uncommitted work, or `tests/browser.test.ts` run alone where Chromium can't start.
-**Next, as proposed to the owner (not yet chosen):** (1) merge #121; (2) Windows check of compare at 720×480, display
+**Next as proposed then (replaced by the list at the top):** (1) merge #121; (2) Windows check of compare at 720×480, display
 scaling and drag and drop (scratch profile as above); (3) release PR: version bump + changelog.json entry per
 `docs/RELEASING.md` (tag and publish need the owner's yes); (4) install-and-update proof after publish; (5) optional:
 the #120 review minors. Kan card "API compare (#115–#119)" is in Done.
