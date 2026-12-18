@@ -37,7 +37,7 @@ The installers aren't signed yet, so Windows SmartScreen and macOS Gatekeeper wa
 3. **ogcrafts.cloud:** bump Dispatch's `version` in `apps.json` (repo og-crafts/site) and push.
 4. **Update proof:** on a Windows machine, install the previous release, then **Menu, Check for updates…** and OK; the
    new version installs in about 20 s and Dispatch restarts. Check the version and that the data opens. First done for
-   0.2.0 -> 0.3.0 on 2026-11-26 (`CLAUDE.md`). Back up `%LOCALAPPDATA%\cloud.ogcrafts.dispatch` first if it holds real data.
+   0.2.0 -> 0.3.0 on 2026-11-26, then 0.3.0 -> 0.4.0 on 2026-12-18 (`CLAUDE.md`). Back up `%LOCALAPPDATA%\cloud.ogcrafts.dispatch` first if it holds real data.
    - Norton 360 refuses the first start of a new unsigned setup ("Access is denied", exit code 5) and allows it on the
      next try; people with Norton may see the same until the files are signed.
    - The update installer shows a "Dispatch Setup" progress window; closing it cancels the update and leaves the old
