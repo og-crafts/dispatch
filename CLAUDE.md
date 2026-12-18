@@ -209,7 +209,13 @@ unpack it from `apt-get download libasound2t64` with `dpkg-deb -x` and set `LD_L
 (`npm run release:site`) was merged and run: dispatch.ogcrafts.cloud, `site/release.json` (#125) and ogcrafts.cloud show 0.4.0.
 On Windows a rerun of that script can stop at "a branch named site/release-… already exists": `release.json` checked out with CRLF looks changed.
 macOS CI failed several times only because GitHub had no free runner; `gh run rerun <id> --failed` fixed it.
-**Next (owner's yes each):** (1) update proof 0.3.0→0.4.0 (none recorded); (2) the Windows check of compare at 720×480, scaling and drag and
+**Update proof 0.3.0→0.4.0: passed 2026-12-18** on this Windows 11 PC (the owner's per-user install): Menu, Check for updates…, OK; the
+installer ran and 0.4.0 restarted on its own about 14 s later. Data matched before and after (1 collection, 2 folders, 2 requests, 1 environment,
+1 history entry, 4 backups); 0.4.0 added an empty `comparisons` store. The first OK only showed "Downloading Dispatch 0.4.0…", then an
+"Update to 0.4.0" button, with no error seen; the second try from that button worked. Cause not found (a CDP session was attached).
+On start, "My workspace" warns it can't keep in step with `F:\Projects\OG-Crafts\dispatch\test-workspace` (no `dispatch.workspace.yaml`):
+an old link on this PC, in 0.3.0 as well.
+**Next (owner's yes each):** (1) done; (2) the Windows check of compare at 720×480, scaling and drag and
 drop (none recorded); (3) `docs/COMPARE.md` says `npx dispatch-run`, which isn't on npm: publish it or change the docs; (4) the CLI says "The browser
 couldn't complete this request" when the API is down.
 
